@@ -178,6 +178,31 @@ export class NodeManager {
                         if (guidanceInput && data.guidance != null) guidanceInput.value = data.guidance;
                         fluxFlexRow.style.display = data.model === 'flux-2-flex' ? '' : 'none';
                     }
+                    // OpenAI GPT Image params + row visibility
+                    const openaiOptsRow = node.element.querySelector('.openai-opts-row');
+                    if (openaiOptsRow) {
+                        const qSel = node.element.querySelector('.openai-quality-select');
+                        const cSel = node.element.querySelector('.openai-complexity-select');
+                        if (qSel && data.quality) qSel.value = data.quality;
+                        if (cSel && data.complexity != null) cSel.value = data.complexity;
+                        const m = data.model || '';
+                        const isOpenAI = m.startsWith('gpt-image-') || m === 'chatgpt-image-latest';
+                        openaiOptsRow.style.display = isOpenAI ? '' : 'none';
+                        if (isOpenAI) {
+                            const hasExtQuality = m.startsWith('gpt-image-2.5-') || m.startsWith('gpt-image-2.6-');
+                            qSel?.querySelectorAll('option[value="xhigh"], option[value="max"]').forEach(o => {
+                                o.disabled = !hasExtQuality;
+                                o.hidden = !hasExtQuality;
+                            });
+                            if (!hasExtQuality && qSel && (qSel.value === 'xhigh' || qSel.value === 'max')) {
+                                node.data.quality = 'high';
+                                qSel.value = 'high';
+                            }
+                            const hasComplexity = m.startsWith('gpt-image-2.6-');
+                            if (cSel) cSel.style.display = hasComplexity ? '' : 'none';
+                            openaiOptsRow.style.gridTemplateColumns = hasComplexity ? '1fr 1fr' : '1fr';
+                        }
+                    }
                     this.updateGenerateButton(node);
                 } else if (type === 'action') {
                     if (data.action) {
@@ -565,7 +590,14 @@ export class NodeManager {
             else if (node.data.model === 'gemini-2.5-flash-image') modelIndicator.textContent = 'Nano Banana';
             else if (node.data.model === 'imagen-4.0-ultra-generate-001') modelIndicator.textContent = 'Imagen Ultra';
             else if (node.data.model === 'imagen-4.0-fast-generate-001') modelIndicator.textContent = 'Imagen Fast';
-            else if (node.data.model === 'gpt-image-2-2026-04-21') modelIndicator.textContent = 'GPT Image 2';
+            else if (node.data.model === 'gpt-image-2.6-sunburst') modelIndicator.textContent = 'GPT Image 2.6 Sunburst';
+            else if (node.data.model === 'gpt-image-2.6-flare') modelIndicator.textContent = 'GPT Image 2.6 Flare';
+            else if (node.data.model === 'gpt-image-2.5-sunburst') modelIndicator.textContent = 'GPT Image 2.5 Sunburst';
+            else if (node.data.model === 'gpt-image-2.5-flare') modelIndicator.textContent = 'GPT Image 2.5 Flare';
+            else if (node.data.model === 'gpt-image-2-2026-04-21' || node.data.model === 'gpt-image-2') modelIndicator.textContent = 'GPT Image 2';
+            else if (node.data.model === 'gpt-image-1.5') modelIndicator.textContent = 'GPT Image 1.5';
+            else if (node.data.model === 'gpt-image-1-mini') modelIndicator.textContent = 'GPT Image 1 mini';
+            else if (node.data.model === 'chatgpt-image-latest') modelIndicator.textContent = 'ChatGPT Image';
             else if (node.data.model === 'flux-2-pro-preview') modelIndicator.textContent = 'FLUX.2 Pro';
             else if (node.data.model === 'flux-2-pro') modelIndicator.textContent = 'FLUX.2 Pro (fixed)';
             else if (node.data.model === 'flux-2-flex') modelIndicator.textContent = 'FLUX.2 Flex';
@@ -1133,7 +1165,20 @@ export class NodeManager {
                 if (originalNode.data.model) {
                     newNode.data.model = originalNode.data.model;
                     const modelSelect = newNode.element.querySelector('.model-select');
-                    if (modelSelect) modelSelect.value = originalNode.data.model;
+                    if (modelSelect) {
+                        modelSelect.value = originalNode.data.model;
+                        modelSelect.dispatchEvent(new Event('change'));
+                    }
+                }
+                if (originalNode.data.quality) {
+                    newNode.data.quality = originalNode.data.quality;
+                    const qEl = newNode.element.querySelector('.openai-quality-select');
+                    if (qEl) qEl.value = originalNode.data.quality;
+                }
+                if (originalNode.data.complexity != null) {
+                    newNode.data.complexity = originalNode.data.complexity;
+                    const cEl = newNode.element.querySelector('.openai-complexity-select');
+                    if (cEl) cEl.value = originalNode.data.complexity;
                 }
                 this.updateGenerateButton(newNode);
                 break;

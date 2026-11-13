@@ -6,7 +6,11 @@ globalThis.fetch = async (input, options = {}) => {
     const url = new URL(request.url);
     if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return realFetch(input, options);
     const key = request.headers.get('x-goog-api-key') || request.headers.get('authorization') || request.headers.get('x-key') || '';
-    appendFileSync(process.env.DC_PROVIDER_LOG, JSON.stringify({ url: request.url, key }) + '\n');
+    let body = null;
+    if (request.method === 'POST' && request.headers.get('content-type')?.includes('application/json')) {
+        try { body = await request.clone().json(); } catch {}
+    }
+    appendFileSync(process.env.DC_PROVIDER_LOG, JSON.stringify({ url: request.url, key, body }) + '\n');
     if (url.hostname === 'generativelanguage.googleapis.com') {
         if (url.pathname.includes(':generateImages') || url.pathname.includes(':predict')) {
             return Response.json({ predictions: [{ bytesBase64Encoded: 'aW1hZ2U=', mimeType: 'image/png' }] });

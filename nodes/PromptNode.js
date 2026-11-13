@@ -53,7 +53,12 @@ export class PromptNode extends NodeBase {
                     <option value="gemini-2.5-flash-image">Nano Banana (image edit)</option>
                     <option value="imagen-4.0-ultra-generate-001">Imagen Ultra (text to image)</option>
                     <option value="imagen-4.0-fast-generate-001">Imagen Fast (text to image)</option>
+                    <option value="gpt-image-2.6-sunburst">GPT Image 2.6 Sunburst (text &amp; edit)</option>
+                    <option value="gpt-image-2.6-flare">GPT Image 2.6 Flare (text &amp; edit)</option>
+                    <option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst (text &amp; edit)</option>
+                    <option value="gpt-image-2.5-flare">GPT Image 2.5 Flare (text &amp; edit)</option>
                     <option value="gpt-image-2-2026-04-21">GPT Image 2 (text &amp; edit)</option>
+                    <option value="gpt-image-1.5">GPT Image 1.5 (text &amp; edit)</option>
                     <option value="flux-2-pro-preview">FLUX.2 Pro (text &amp; edit)</option>
                     <option value="flux-2-pro">FLUX.2 Pro · fixed (text &amp; edit)</option>
                     <option value="flux-2-flex">FLUX.2 Flex (text &amp; edit)</option>
@@ -99,6 +104,22 @@ export class PromptNode extends NodeBase {
                         <input type="number" class="flux-guidance" min="1.5" max="10" step="0.5" value="5">
                     </label>
                 </div>
+                <div class="prompt-row-2col openai-opts-row" style="display:none">
+                    <select class="resolution-select openai-quality-select" title="Rendering quality">
+                        <option value="auto" selected>Qual: Auto</option>
+                        <option value="low">Qual: Low</option>
+                        <option value="medium">Qual: Medium</option>
+                        <option value="high">Qual: High</option>
+                        <option value="xhigh">Qual: XHigh</option>
+                        <option value="max">Qual: Max</option>
+                    </select>
+                    <select class="output-format-select openai-complexity-select" title="Planning complexity (GPT Image 2.6)">
+                        <option value="" selected>Plan: Default</option>
+                        <option value="low">Plan: Low</option>
+                        <option value="medium">Plan: Medium</option>
+                        <option value="high">Plan: High</option>
+                    </select>
+                </div>
             </div>
             ${this.createConnectionPoints(nodeId, true, true)}
             <div class="node-actions">
@@ -111,7 +132,7 @@ export class PromptNode extends NodeBase {
             id: nodeId,
             type: 'prompt',
             element: nodeEl,
-            data: { prompt: '', model: 'gemini-3.1-flash-image', aspectRatio: 'original', resolution: 'hd', outputFormat: 'jpg', steps: 50, guidance: 5, connectedImages: [] },
+            data: { prompt: '', model: 'gemini-3.1-flash-image', aspectRatio: 'original', resolution: 'hd', outputFormat: 'jpg', steps: 50, guidance: 5, quality: 'auto', complexity: '', connectedImages: [] },
             position: { x, y }
         };
 
@@ -147,6 +168,29 @@ export class PromptNode extends NodeBase {
             fluxFlexRow.style.display = node.data.model === 'flux-2-flex' ? '' : 'none';
         };
 
+        // OpenAI GPT Image params (quality / complexity)
+        const openaiOptsRow = nodeEl.querySelector('.openai-opts-row');
+        const openaiQualitySelect = nodeEl.querySelector('.openai-quality-select');
+        const openaiComplexitySelect = nodeEl.querySelector('.openai-complexity-select');
+        const syncOpenAIParams = () => {
+            const m = node.data.model || '';
+            const isOpenAI = m.startsWith('gpt-image-') || m === 'chatgpt-image-latest';
+            openaiOptsRow.style.display = isOpenAI ? '' : 'none';
+            if (!isOpenAI) return;
+            const hasExtQuality = m.startsWith('gpt-image-2.5-') || m.startsWith('gpt-image-2.6-');
+            openaiQualitySelect.querySelectorAll('option[value="xhigh"], option[value="max"]').forEach(o => {
+                o.disabled = !hasExtQuality;
+                o.hidden = !hasExtQuality;
+            });
+            if (!hasExtQuality && (node.data.quality === 'xhigh' || node.data.quality === 'max')) {
+                node.data.quality = 'high';
+                openaiQualitySelect.value = 'high';
+            }
+            const hasComplexity = m.startsWith('gpt-image-2.6-');
+            openaiComplexitySelect.style.display = hasComplexity ? '' : 'none';
+            openaiOptsRow.style.gridTemplateColumns = hasComplexity ? '1fr 1fr' : '1fr';
+        };
+
         // Model select handling
         const modelSelect = nodeEl.querySelector('.model-select');
         for (const m of EXTRA_IMAGE_MODELS) {
@@ -158,9 +202,14 @@ export class PromptNode extends NodeBase {
         modelSelect.addEventListener('change', (e) => {
             node.data.model = e.target.value;
             syncFluxParams();
+            syncOpenAIParams();
             callbacks.updateGenerateButton(node);
         });
         syncFluxParams();
+        syncOpenAIParams();
+
+        openaiQualitySelect.addEventListener('change', (e) => { node.data.quality = e.target.value; });
+        openaiComplexitySelect.addEventListener('change', (e) => { node.data.complexity = e.target.value; });
 
         fluxStepsInput.addEventListener('change', (e) => {
             const v = Math.min(50, Math.max(1, Math.round(Number(e.target.value) || 50)));

@@ -571,6 +571,99 @@ function resolveAspectRatio(requested, sourceWidth, sourceHeight, supported, fal
     return fallback;
 }
 
+// ── OpenAI GPT Image generation ─────────────────────────────────────────────
+const OPENAI_IMAGE_MODELS = new Set([
+    'gpt-image-2.6-sunburst',
+    'gpt-image-2.6-flare',
+    'gpt-image-2.5-sunburst',
+    'gpt-image-2.5-flare',
+    'gpt-image-2-2026-04-21',
+    'gpt-image-2',
+    'gpt-image-1.5',
+    'gpt-image-1-mini',
+    'chatgpt-image-latest'
+]);
+
+const OPENAI_CUSTOM_SIZE_MODELS = new Set([
+    'gpt-image-2.6-sunburst',
+    'gpt-image-2.6-flare',
+    'gpt-image-2.5-sunburst',
+    'gpt-image-2.5-flare',
+    'gpt-image-2-2026-04-21',
+    'gpt-image-2'
+]);
+
+const OPENAI_COMPLEXITY_MODELS = new Set([
+    'gpt-image-2.6-sunburst',
+    'gpt-image-2.6-flare'
+]);
+
+const OPENAI_EXTENDED_QUALITY_MODELS = new Set([
+    'gpt-image-2.6-sunburst',
+    'gpt-image-2.6-flare',
+    'gpt-image-2.5-sunburst',
+    'gpt-image-2.5-flare'
+]);
+
+const OPENAI_QUALITY_VALUES = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'auto']);
+const OPENAI_COMPLEXITY_VALUES = new Set(['low', 'medium', 'high']);
+
+// Compute OpenAI image size. GPT Image 2 / 2.5 / 2.6 support arbitrary WIDTHxHEIGHT
+// multiples of 16 (ratio between 1:3 and 3:1, total pixels 655,360..8,294,400, max edge 3840).
+// Earlier models (1.5 / 1-mini / chatgpt-image-latest) accept 1024x1024, 1536x1024, 1024x1536.
+function openAIImageSize(model, aspectRatio, resolution, sourceWidth, sourceHeight) {
+    if (!OPENAI_CUSTOM_SIZE_MODELS.has(model)) {
+        const ratio = resolveAspectRatio(aspectRatio, sourceWidth, sourceHeight, ['1:1', '16:9', '9:16']);
+        return ({ '1:1': '1024x1024', '16:9': '1536x1024', '9:16': '1024x1536' })[ratio] || '1024x1024';
+    }
+    let ar;
+    if (aspectRatio === 'original') {
+        if (sourceWidth > 0 && sourceHeight > 0) {
+            ar = sourceWidth / sourceHeight;
+        } else {
+            return 'auto';
+        }
+    } else {
+        const [w, h] = (aspectRatio || '1:1').split(':').map(Number);
+        ar = (w > 0 && h > 0) ? w / h : 1;
+    }
+    // Clamp aspect ratio to [1/3, 3]
+    ar = Math.max(1 / 3, Math.min(3, ar));
+
+    const pixelBudget = {
+        standard: 1024 * 1024,   // ~1 MP
+        hd:       1536 * 1536,   // ~2.36 MP
+        '4k':     3840 * 2160    // ~8.29 MP (4K upper bound)
+    };
+    const target = pixelBudget[resolution] || pixelBudget.hd;
+    const snap16 = (v) => Math.max(64, Math.min(3840, Math.round(v / 16) * 16));
+    let width = snap16(Math.sqrt(target * ar));
+    let height = snap16(Math.sqrt(target / ar));
+
+    // Enforce OpenAI pixel bounds [655_360, 8_294_400] while staying multiple of 16
+    const MIN_PX = 655360;
+    const MAX_PX = 8294400;
+    while (width * height > MAX_PX) {
+        if (width >= height && width > 64) width -= 16;
+        else if (height > 64) height -= 16;
+        else break;
+    }
+    while (width * height < MIN_PX && width < 3840 && height < 3840) {
+        if (width / height <= ar && width + 16 <= 3840) width += 16;
+        else if (height + 16 <= 3840) height += 16;
+        else break;
+    }
+    return `${width}x${height}`;
+}
+
+function resolveOpenAIQuality(model, quality) {
+    if (!quality || !OPENAI_QUALITY_VALUES.has(quality)) return undefined;
+    if (!OPENAI_EXTENDED_QUALITY_MODELS.has(model) && (quality === 'xhigh' || quality === 'max')) {
+        return 'high';
+    }
+    return quality;
+}
+
 // ── FLUX.2 (Black Forest Labs) generation ───────────────────────────────────
 const BFL_BASE_URL = 'https://api.bfl.ai/v1';
 const BFL_MODELS = new Set([
@@ -1211,7 +1304,7 @@ app.get('/api/video-jobs/:id', isAuthenticated, (req, res) => {
 // Protect the generate endpoint with authentication
 app.post('/api/generate', isAuthenticated, async (req, res) => {
     try {
-        const { prompt, images, model, resolution, outputFormat, steps, guidance, sourceWidth, sourceHeight } = req.body;
+        const { prompt, images, model, resolution, outputFormat, steps, guidance, quality, complexity, sourceWidth, sourceHeight } = req.body;
         
         // Determine cost based on model
         const settings = await requestSettings(req);
@@ -1268,55 +1361,52 @@ app.post('/api/generate', isAuthenticated, async (req, res) => {
             );
             console.log('FLUX.2 image received');
 
-        } else if (selectedModel === 'gpt-image-2-2026-04-21') {
-            // GPT Image 2: text-to-image or image editing
-            // Resolution maps to size: standard→1024, hd→1536, 4k→1792 (max supported)
-            const resolutionSizeMap = {
-                standard: { '1:1': '1024x1024', '16:9': '1536x1024', '9:16': '1024x1536' },
-                hd:       { '1:1': '1024x1024', '16:9': '1536x1024', '9:16': '1024x1536' },
-                '4k':     { '1:1': '1024x1024', '16:9': '1536x1024', '9:16': '1024x1536' }
+        } else if (OPENAI_IMAGE_MODELS.has(selectedModel)) {
+            // OpenAI GPT Image models: text-to-image or multi-image editing
+            const size = openAIImageSize(selectedModel, userAspectRatio, resolution, sourceWidth, sourceHeight);
+            const openAIFormat = ({ jpg: 'jpeg', jpeg: 'jpeg', png: 'png', webp: 'webp' })[outputFormat] || 'png';
+            const openAIQuality = resolveOpenAIQuality(selectedModel, quality);
+            const openAIComplexity = OPENAI_COMPLEXITY_MODELS.has(selectedModel) && OPENAI_COMPLEXITY_VALUES.has(complexity)
+                ? complexity : undefined;
+            console.log(`Using ${selectedModel} (OpenAI), size=${size}, format=${openAIFormat}, quality=${openAIQuality || 'auto'}${openAIComplexity ? `, complexity=${openAIComplexity}` : ''}`);
+
+            const params = {
+                model: selectedModel,
+                prompt,
+                n: 1,
+                size,
+                output_format: openAIFormat
             };
-            const sizeMap = resolutionSizeMap[resolution] || resolutionSizeMap.hd;
-            // GPT Image 2 only offers square / landscape / portrait
-            const gptRatio = resolveAspectRatio(userAspectRatio, sourceWidth, sourceHeight, ['1:1', '16:9', '9:16']);
-            const size = sizeMap[gptRatio] || '1024x1024';
-            console.log('Requested aspect ratio:', userAspectRatio, '→ using:', gptRatio, `(${size})`);
+            if (openAIQuality) params.quality = openAIQuality;
+            if (openAIComplexity) params.complexity = openAIComplexity;
 
             let responseData;
             if (images && images.length > 0) {
-                const src = images[0];
-                const mimeMatch = src.match(/^data:([^;]+);base64,/);
-                const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
-                const ext = mimeType.split('/')[1] || 'jpg';
-                const rawB64 = src.includes('base64,') ? src.split('base64,')[1] : src;
-                const imageFile = await toFile(Buffer.from(rawB64, 'base64'), `image.${ext}`, { type: mimeType });
-                const response = await getOpenAI(settings).images.edit({
-                    model: selectedModel,
-                    image: imageFile,
-                    prompt,
-                    n: 1,
-                    size
-                });
+                const imageFiles = await Promise.all(images.slice(0, 16).map(async (src, idx) => {
+                    const mimeMatch = src.match(/^data:([^;]+);base64,/);
+                    const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+                    const ext = mimeType.split('/')[1] || 'jpg';
+                    const rawB64 = src.includes('base64,') ? src.split('base64,')[1] : src;
+                    return toFile(Buffer.from(rawB64, 'base64'), `image_${idx}.${ext}`, { type: mimeType });
+                }));
+                params.image = imageFiles.length === 1 ? imageFiles[0] : imageFiles;
+                const response = await getOpenAI(settings).images.edit(params);
                 responseData = response.data[0];
             } else {
-                const response = await getOpenAI(settings).images.generate({
-                    model: selectedModel,
-                    prompt,
-                    n: 1,
-                    size
-                });
+                const response = await getOpenAI(settings).images.generate(params);
                 responseData = response.data[0];
             }
 
             if (responseData.b64_json) {
-                result.image = `data:image/png;base64,${responseData.b64_json}`;
+                const returnedMime = fmtToMime[openAIFormat === 'jpeg' ? 'jpg' : openAIFormat] || 'image/png';
+                result.image = `data:${returnedMime};base64,${responseData.b64_json}`;
             } else {
                 const imgRes = await fetch(responseData.url);
                 const mimeType = imgRes.headers.get('content-type') || 'image/png';
                 const buf = Buffer.from(await imgRes.arrayBuffer());
                 result.image = `data:${mimeType};base64,${buf.toString('base64')}`;
             }
-            console.log('GPT Image 2 response received');
+            console.log(`${selectedModel} response received`);
 
         } else if (selectedModel === 'imagen-4.0-ultra-generate-001' || selectedModel === 'imagen-4.0-fast-generate-001') {
             // TEXT-TO-IMAGE: Use Imagen with aspect ratio support

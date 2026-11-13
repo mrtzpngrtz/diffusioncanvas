@@ -128,18 +128,32 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
             for (const method of ['GET', 'POST', 'DELETE']) assert.equal((await call(route, { token, cookie, method, body: method === 'POST' ? { state: 'private' } : undefined })).status, 403, route);
         }
         assert.equal((await call('/api/generate', { method: 'POST', body: { prompt: 'no auth' } })).status, 401);
-        for (const model of ['gemini-3.1-flash-image', 'gpt-image-2-2026-04-21', 'flux-2-pro']) {
-            const res = await call('/api/generate', { token, method: 'POST', body: { model, prompt: 'PRIVATE_TEST_PROMPT' } });
+        for (const model of ['gemini-3.1-flash-image', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2-2026-04-21', 'gpt-image-1.5', 'flux-2-pro']) {
+            const payload = { model, prompt: 'PRIVATE_TEST_PROMPT', aspectRatio: '16:9', resolution: 'hd', outputFormat: 'png', quality: 'xhigh', complexity: 'medium' };
+            const res = await call('/api/generate', { token, method: 'POST', body: payload });
             assert.equal(res.status, 200, await res.clone().text());
             const data = await res.json();
             assert.ok(data.image.startsWith('data:image/'));
             assert.equal(data.creditsRemaining, undefined);
         }
+        // Multi-image edit on GPT Image 2.6 Sunburst hits /images/edits
+        const editRes = await call('/api/generate', {
+            token, method: 'POST',
+            body: {
+                model: 'gpt-image-2.6-sunburst',
+                prompt: 'PRIVATE_TEST_PROMPT',
+                images: ['data:image/png;base64,aW1hZ2U=', 'data:image/png;base64,aW1hZ2U='],
+                aspectRatio: 'original', sourceWidth: 1920, sourceHeight: 1080,
+                resolution: '4k', outputFormat: 'webp', quality: 'max', complexity: 'low'
+            }
+        });
+        assert.equal(editRes.status, 200, await editRes.clone().text());
+        assert.ok((await editRes.json()).image.startsWith('data:image/webp;base64,'));
         const chat = await call('/api/chat', { token, method: 'POST', body: { model: 'openai/gpt-4o-mini', messages: [{ role: 'user', text: 'Private chat' }] } });
         assert.equal(chat.status, 200);
         assert.equal((await chat.json()).text, 'Mock assistant reply');
         const second = await (await call('/api/api-mode', { method: 'POST', body: { apiKeys: { googleApiKey: 'second-google' } } })).json();
-        for (const model of ['gpt-image-2-2026-04-21', 'flux-2-pro']) {
+        for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2-2026-04-21', 'flux-2-pro']) {
             const missing = await call('/api/generate', { token: second.token, cookie, method: 'POST', body: { model, prompt: 'Missing key' } });
             assert.equal(missing.status, 500);
         }
@@ -165,6 +179,18 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
         }
         assert.deepEqual(await snapshot(path.join(temp, 'data')), before, 'API mode changed persistent data');
         const providerCalls = (await fs.readFile(providerLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+        const openaiGen = providerCalls.filter(c => c.url.endsWith('/images/generations'));
+        assert.equal(openaiGen.length, 6);
+        const sunburstGen = openaiGen.find(c => c.body?.model === 'gpt-image-2.6-sunburst');
+        assert.equal(sunburstGen.body.quality, 'xhigh');
+        assert.equal(sunburstGen.body.complexity, 'medium');
+        assert.equal(sunburstGen.body.output_format, 'png');
+        assert.notEqual(sunburstGen.body.size, '1024x1024');
+        const gpt15Gen = openaiGen.find(c => c.body?.model === 'gpt-image-1.5');
+        assert.equal(gpt15Gen.body.quality, 'high');
+        assert.equal(gpt15Gen.body.complexity, undefined);
+        assert.equal(gpt15Gen.body.size, '1536x1024');
+        assert.ok(providerCalls.some(c => c.url.endsWith('/images/edits')));
         for (const key of Object.values(ownKeys)) assert.ok(providerCalls.some(call => call.key.includes(key)), `Key not used: ${key}`);
         assert.ok(providerCalls.every(call => !call.key.includes('host-')));
         assert.ok(!output.includes('PRIVATE_TEST_PROMPT'));

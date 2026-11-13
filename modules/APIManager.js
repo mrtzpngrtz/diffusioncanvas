@@ -95,7 +95,7 @@ export class APIManager {
         return { sourceWidth: null, sourceHeight: null };
     }
 
-    async callAPI(prompt, images = [], model, aspectRatio = '1:1', resolution = 'hd', outputFormat = 'jpg', steps, guidance, sourceWidth = null, sourceHeight = null) {
+    async callAPI(prompt, images = [], model, aspectRatio = '1:1', resolution = 'hd', outputFormat = 'jpg', steps, guidance, sourceWidth = null, sourceHeight = null, quality = null, complexity = null) {
         const compressed = [];
         for (const imgData of images) {
             if (imgData) compressed.push(await this.compressImage(imgData, 1024));
@@ -103,7 +103,7 @@ export class APIManager {
         const response = await fetch('/api/generate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prompt, images: compressed, model, aspectRatio, resolution, outputFormat, steps, guidance, sourceWidth, sourceHeight })
+            body: JSON.stringify({ prompt, images: compressed, model, aspectRatio, resolution, outputFormat, steps, guidance, quality, complexity, sourceWidth, sourceHeight })
         });
         if (!response.ok) {
             let msg = `HTTP ${response.status}`;
@@ -199,6 +199,8 @@ export class APIManager {
                     model: node.data.model,
                     steps: node.data.steps,
                     guidance: node.data.guidance,
+                    quality: node.data.quality,
+                    complexity: node.data.complexity,
                     ...this._sourceDimensions(node)
                 })
             }); 
