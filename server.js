@@ -51,6 +51,7 @@ function comfyUrl(settings) {
 }
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Session configuration (still needed for OAuth flow)
 app.use(session({
@@ -70,9 +71,37 @@ app.use(cors({
     origin: process.env.NODE_ENV === 'production' ? process.env.FRONTEND_URL : 'http://localhost:3000',
     credentials: true
 }));
-app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: '500mb' }));
-app.use(express.urlencoded({ limit: '500mb', extended: true }));
+app.use(helmet({
+    contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
+            scriptSrcAttr: ["'unsafe-inline'"],
+            styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+            fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+            imgSrc: ["'self'", "data:", "blob:", "https:"],
+            mediaSrc: ["'self'", "data:", "blob:"],
+            connectSrc: ["'self'", "https://cdn.jsdelivr.net"],
+            objectSrc: ["'none'"],
+            baseUri: ["'self'"],
+            frameAncestors: ["'none'"]
+        }
+    }
+}));
+
+const LARGE_BODY_ROUTES = new Set([
+    '/api/generate',
+    '/api/generate-video',
+    '/api/generate-3d',
+    '/api/chat',
+    '/api/images',
+    '/api/boards'
+]);
+const largeJson = express.json({ limit: '500mb' });
+const smallJson = express.json({ limit: '2mb' });
+app.use((req, res, next) => (LARGE_BODY_ROUTES.has(req.path) ? largeJson : smallJson)(req, res, next));
+app.use(express.urlencoded({ limit: '2mb', extended: true }));
 // Serving the whole app directory also served the backend to anyone who asked:
 // server.js, storage.js, jwt-auth.js, the legacy root users.json and the unused
 // Vercel-era api/ handlers were all downloadable unauthenticated. Only the files
@@ -158,6 +187,41 @@ function logGenerationError(req, label, error) {
     if (!req.apiMode) console.error(label, error);
 }
 
+function sanitizeUser(user) {
+    if (!user || typeof user !== 'object') return null;
+    const { password, ...safe } = user;
+    return safe;
+}
+
+function maskApiKey(val) {
+    if (typeof val !== 'string' || !val) return '';
+    return val.length <= 8 ? '••••' : `${val.slice(0, 4)}••••${val.slice(-4)}`;
+}
+
+async function chargeUserCredits(userId, cost) {
+    if (!userId || String(userId).startsWith('api-')) {
+        return { creditsRemaining: undefined, usedCredits: undefined };
+    }
+    return storage.withUserLock('__users__', async () => {
+        const users = await storage.getUsers();
+        const idx = users.findIndex(u => u.id === userId);
+        if (idx === -1) return { user: null };
+        if (cost > 0 && (!users[idx].credits || users[idx].credits < cost)) {
+            const err = new Error(`Insufficient credits. This model requires ${cost} credits.`);
+            err.statusCode = 403;
+            throw err;
+        }
+        users[idx].credits = (users[idx].credits || 0) - cost;
+        users[idx].usedCredits = (users[idx].usedCredits || 0) + cost;
+        await storage.setUsers(users);
+        return {
+            user: users[idx],
+            creditsRemaining: users[idx].credits,
+            usedCredits: users[idx].usedCredits
+        };
+    });
+}
+
 // Middleware to check if user is authenticated (JWT-based)
 async function isAuthenticated(req, res, next) {
     if (req.apiMode) {
@@ -168,21 +232,29 @@ async function isAuthenticated(req, res, next) {
     if (!user) {
         return res.status(401).json({ error: 'Not authenticated' });
     }
-    // Refresh user data from storage to get latest credits
+    // Refresh user data from storage to get latest credits & privileges
     const users = await storage.getUsers();
     const fullUser = users.find(u => u.id === user.id);
-    req.user = fullUser || user;
+    if (!fullUser) {
+        return res.status(401).json({ error: 'User not found' });
+    }
+    req.user = sanitizeUser(fullUser);
     next();
 }
 
-// Middleware to check if user is admin
+// Middleware to check if user is admin (verifies live DB state, not stale JWT claims)
 async function isAdmin(req, res, next) {
     if (req.apiMode) return res.status(403).json({ error: 'Admin access required' });
     const user = getAuthUser(req);
-    if (!user || !user.isAdmin) {
+    if (!user) {
         return res.status(403).json({ error: 'Admin access required' });
     }
-    req.user = user;
+    const users = await storage.getUsers();
+    const fullUser = users.find(u => u.id === user.id);
+    if (!fullUser || !fullUser.isAdmin) {
+        return res.status(403).json({ error: 'Admin access required' });
+    }
+    req.user = sanitizeUser(fullUser);
     next();
 }
 
@@ -190,11 +262,11 @@ async function isAdmin(req, res, next) {
 // Google OAuth (only if credentials are configured)
 if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
     app.get('/auth/google',
-        passport.authenticate('google', { scope: ['profile', 'email'] })
+        passport.authenticate('google', { scope: ['profile', 'email'], state: true })
     );
 
     app.get('/auth/google/callback',
-        passport.authenticate('google', { failureRedirect: '/' }),
+        passport.authenticate('google', { failureRedirect: '/', state: true }),
         (req, res) => {
             // Set JWT cookie for persistent authentication
             setAuthCookie(res, req.user);
@@ -213,12 +285,13 @@ if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
 // Facebook OAuth (only if credentials are configured)
 if (process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET) {
     app.get('/auth/facebook',
-        passport.authenticate('facebook', { scope: ['email'] })
+        passport.authenticate('facebook', { scope: ['email'], state: true })
     );
 
     app.get('/auth/facebook/callback',
-        passport.authenticate('facebook', { failureRedirect: '/' }),
+        passport.authenticate('facebook', { failureRedirect: '/', state: true }),
         (req, res) => {
+            setAuthCookie(res, req.user);
             res.redirect('/');
         },
         (err, req, res, next) => {
@@ -234,12 +307,13 @@ if (process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET) {
 // LinkedIn OAuth (only if credentials are configured)
 if (process.env.LINKEDIN_CLIENT_ID && process.env.LINKEDIN_CLIENT_SECRET) {
     app.get('/auth/linkedin',
-        passport.authenticate('linkedin')
+        passport.authenticate('linkedin', { state: true })
     );
 
     app.get('/auth/linkedin/callback',
-        passport.authenticate('linkedin', { failureRedirect: '/' }),
+        passport.authenticate('linkedin', { failureRedirect: '/', state: true }),
         (req, res) => {
+            setAuthCookie(res, req.user);
             res.redirect('/');
         },
         (err, req, res, next) => {
@@ -272,7 +346,7 @@ app.post('/auth/local/login', loginLimiter, (req, res, next) => {
                 return next(err);
             }
             setAuthCookie(res, user);
-            return res.json({ user });
+            return res.json({ user: sanitizeUser(user) });
         });
     })(req, res, next);
 });
@@ -308,7 +382,7 @@ app.get('/api/user', async (req, res) => {
         const freshUser = users.find(u => u.id === authUser.id);
         
         if (freshUser) {
-            return res.json({ user: freshUser });
+            return res.json({ user: sanitizeUser(freshUser) });
         }
         
         // User not found in database (deleted?)
@@ -371,25 +445,75 @@ app.get('/admin', (req, res) => {
 // Admin API Routes
 // (storage already imported at top of file)
 
-// Get settings (admin only)
+// Get settings (admin only) — return masked indicators for stored API keys
 app.get('/api/admin/settings', isAdmin, async (req, res) => {
     try {
         const settings = await storage.getSettings();
-        res.json(settings);
+        const maskedKeys = {};
+        const keyStatus = {};
+        for (const [k, v] of Object.entries(settings.apiKeys || {})) {
+            maskedKeys[k] = '';
+            keyStatus[k] = maskApiKey(v);
+        }
+        res.json({ ...settings, apiKeys: maskedKeys, apiKeyStatus: keyStatus });
     } catch (error) {
         console.error('Error loading settings:', error);
         res.status(500).json({ error: 'Failed to load settings' });
     }
 });
 
-// Update settings (admin only)
+// Update settings (admin only) — whitelist allowed sections and preserve blank API keys unless explicitly null
 app.post('/api/admin/settings', isAdmin, async (req, res) => {
     try {
-        // Merge, never replace: a form that posts only part of the settings
-        // (or an older client that knows nothing of the API keys) must not
-        // erase the rest of them.
         const current = await storage.getSettings();
-        await storage.setSettings({ ...current, ...req.body });
+        const body = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : {};
+        const next = { ...current };
+
+        if (body.modelCosts && typeof body.modelCosts === 'object' && !Array.isArray(body.modelCosts)) {
+            const clean = { ...current.modelCosts };
+            for (const [k, v] of Object.entries(body.modelCosts)) {
+                if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+                const n = Number(v);
+                if (Number.isFinite(n) && n >= 0) clean[k] = Math.round(n);
+            }
+            next.modelCosts = clean;
+        }
+        if (body.modelPrices && typeof body.modelPrices === 'object' && !Array.isArray(body.modelPrices)) {
+            const clean = { ...current.modelPrices };
+            for (const [k, v] of Object.entries(body.modelPrices)) {
+                if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+                const n = Number(v);
+                if (Number.isFinite(n) && n >= 0) clean[k] = n;
+            }
+            next.modelPrices = clean;
+        }
+        if (body.apiKeys && typeof body.apiKeys === 'object' && !Array.isArray(body.apiKeys)) {
+            const ALLOWED_KEY_NAMES = new Set(['googleApiKey', 'openaiApiKey', 'bflApiKey', 'openrouterApiKey', 'replicateApiToken', 'anthropicApiKey', 'githubToken']);
+            const clean = { ...(current.apiKeys || {}) };
+            for (const [k, v] of Object.entries(body.apiKeys)) {
+                if (!ALLOWED_KEY_NAMES.has(k)) continue;
+                if (v === null) clean[k] = '';
+                else if (typeof v === 'string' && v.trim()) clean[k] = v.trim();
+            }
+            next.apiKeys = clean;
+        }
+        if (body.comfy && typeof body.comfy === 'object' && !Array.isArray(body.comfy)) {
+            next.comfy = { url: typeof body.comfy.url === 'string' ? body.comfy.url.trim() : '' };
+        }
+        if (body.agentSettings && typeof body.agentSettings === 'object' && !Array.isArray(body.agentSettings)) {
+            const allowedAgentModels = new Set(['sonnet', 'opus', 'haiku']);
+            const model = typeof body.agentSettings.model === 'string' && allowedAgentModels.has(body.agentSettings.model)
+                ? body.agentSettings.model : current.agentSettings?.model || 'sonnet';
+            next.agentSettings = { model };
+        }
+        if (body.chatSettings && typeof body.chatSettings === 'object' && !Array.isArray(body.chatSettings)) {
+            const dm = body.chatSettings.defaultModel;
+            if (typeof dm === 'string' && CHAT_MODELS.has(dm)) {
+                next.chatSettings = { defaultModel: dm };
+            }
+        }
+
+        await storage.setSettings(next);
         res.json({ message: 'Settings updated successfully' });
     } catch (error) {
         console.error('Error updating settings:', error);
@@ -401,7 +525,7 @@ app.post('/api/admin/settings', isAdmin, async (req, res) => {
 app.get('/api/admin/users', isAdmin, async (req, res) => {
     try {
         const users = await storage.getUsers();
-        res.json(users);
+        res.json(users.map(sanitizeUser));
     } catch (error) {
         console.error('Error loading users:', error);
         res.status(500).json({ error: 'Failed to load users' });
@@ -413,36 +537,35 @@ app.post('/api/admin/users', isAdmin, async (req, res) => {
     try {
         const { email, password, isAdmin: makeAdmin } = req.body;
 
-        if (!email || !password) {
+        if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
             return res.status(400).json({ error: 'Email and password are required' });
         }
 
-        const users = await storage.getUsers();
+        const created = await storage.withUserLock('__users__', async () => {
+            const users = await storage.getUsers();
+            if (users.some(u => u.email === email)) {
+                return { error: 'User with this email already exists' };
+            }
+            const hashedPassword = await bcrypt.hash(password, 10);
+            const isFirstUser = users.length === 0;
+            const newUser = {
+                id: Date.now().toString(),
+                provider: 'local',
+                email,
+                password: hashedPassword,
+                displayName: email,
+                photo: null,
+                isAdmin: Boolean(makeAdmin) || isFirstUser,
+                credits: 5,
+                createdAt: new Date().toISOString()
+            };
+            users.push(newUser);
+            await storage.setUsers(users);
+            return { user: sanitizeUser(newUser) };
+        });
 
-        // Check if user already exists
-        if (users.some(u => u.email === email)) {
-            return res.status(400).json({ error: 'User with this email already exists' });
-        }
-
-        const hashedPassword = await bcrypt.hash(password, 10);
-        const isFirstUser = users.length === 0;
-
-        const newUser = {
-            id: Date.now().toString(),
-            provider: 'local',
-            email: email,
-            password: hashedPassword,
-            displayName: email,
-            photo: null,
-            isAdmin: makeAdmin || isFirstUser,
-            credits: 5,
-            createdAt: new Date().toISOString()
-        };
-
-        users.push(newUser);
-        await storage.setUsers(users);
-
-        res.status(201).json({ message: 'User created successfully', user: newUser });
+        if (created.error) return res.status(400).json({ error: created.error });
+        res.status(201).json({ message: 'User created successfully', user: created.user });
     } catch (error) {
         console.error('Error creating user:', error);
         res.status(500).json({ error: 'Failed to create user' });
@@ -453,29 +576,21 @@ app.post('/api/admin/users', isAdmin, async (req, res) => {
 app.delete('/api/admin/users/:id', isAdmin, async (req, res) => {
     try {
         const userId = req.params.id;
-        
-        // Prevent admin from deleting themselves
         if (userId === req.user.id) {
             return res.status(400).json({ error: 'Cannot delete your own account' });
         }
-        
-        const users = await storage.getUsers();
-        
-        // Find and remove user
-        const userIndex = users.findIndex(u => u.id === userId);
-        if (userIndex === -1) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-        
-        // Prevent deleting other admins
-        if (users[userIndex].isAdmin) {
-            return res.status(400).json({ error: 'Cannot delete admin users' });
-        }
-        
-        users.splice(userIndex, 1);
-        
-        await storage.setUsers(users);
-        
+
+        const outcome = await storage.withUserLock('__users__', async () => {
+            const users = await storage.getUsers();
+            const userIndex = users.findIndex(u => u.id === userId);
+            if (userIndex === -1) return { status: 404, error: 'User not found' };
+            if (users[userIndex].isAdmin) return { status: 400, error: 'Cannot delete admin users' };
+            users.splice(userIndex, 1);
+            await storage.setUsers(users);
+            return { status: 200 };
+        });
+
+        if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
         res.json({ message: 'User deleted successfully' });
     } catch (error) {
         console.error('Error deleting user:', error);
@@ -962,7 +1077,7 @@ app.post('/api/generate-video', isAuthenticated, async (req, res) => {
         if (settings.apiMode && COMFY_TEMPLATES.has(model)) return res.status(403).json({ error: 'Local workflows are unavailable in API mode.' });
         const cost = settings.apiMode ? 0 : COMFY_TEMPLATES.has(model)
             ? (settings.modelCosts[model] ?? COMFY_TEMPLATES.get(model).cost)
-            : (settings.modelCosts[model] || 8);
+            : (settings.modelCosts[model] ?? 8);
         if (cost > 0 && (!req.user.credits || req.user.credits < cost)) {
             return res.status(403).json({ error: `Insufficient credits. This model requires ${cost} credits.` });
         }
@@ -985,15 +1100,11 @@ app.post('/api/generate-video', isAuthenticated, async (req, res) => {
                         ? await generateVideoOpenRouter(model, prompt, opts, settings)
                         : await generateVideoOmni(model, prompt, opts, settings);
 
-                // Charge only on success
-                const users = req.apiMode ? [] : await storage.getUsers();
-                const idx = users.findIndex(u => u.id === job.userId);
-                if (idx !== -1) {
-                    users[idx].credits = (users[idx].credits || 0) - cost;
-                    users[idx].usedCredits = (users[idx].usedCredits || 0) + cost;
-                    await storage.setUsers(users);
-                    job.creditsRemaining = users[idx].credits;
-                    recordUsage({ user: users[idx], type: 'video', model, credits: cost, seconds: duration });
+                // Charge atomically on success
+                const charged = await chargeUserCredits(job.userId, cost);
+                if (charged.user) {
+                    job.creditsRemaining = charged.creditsRemaining;
+                    recordUsage({ user: charged.user, type: 'video', model, credits: cost, seconds: duration });
                 }
                 job.result = { video };
                 job.status = 'completed';
@@ -1172,7 +1283,7 @@ app.post('/api/generate-3d', isAuthenticated, async (req, res) => {
         if (!REPLICATE_3D_MODELS.has(model)) return res.status(400).json({ error: `Unknown 3D model: ${model}` });
 
         const settings = await requestSettings(req);
-        const cost = settings.apiMode ? 0 : settings.modelCosts[model] || 6;
+        const cost = settings.apiMode ? 0 : (settings.modelCosts[model] ?? 6);
         if (cost > 0 && (!req.user.credits || req.user.credits < cost)) {
             return res.status(403).json({ error: `Insufficient credits. This model requires ${cost} credits.` });
         }
@@ -1189,14 +1300,10 @@ app.post('/api/generate-3d', isAuthenticated, async (req, res) => {
             try {
                 job.status = 'in_progress';
                 const result = await generate3DReplicate(model, { image, prompt, quality, seed }, settings);
-                const users = req.apiMode ? [] : await storage.getUsers();
-                const idx = users.findIndex(u => u.id === job.userId);
-                if (idx !== -1) {
-                    users[idx].credits = (users[idx].credits || 0) - cost;
-                    users[idx].usedCredits = (users[idx].usedCredits || 0) + cost;
-                    await storage.setUsers(users);
-                    job.creditsRemaining = users[idx].credits;
-                    recordUsage({ user: users[idx], type: '3d', model, credits: cost });
+                const charged = await chargeUserCredits(job.userId, cost);
+                if (charged.user) {
+                    job.creditsRemaining = charged.creditsRemaining;
+                    recordUsage({ user: charged.user, type: '3d', model, credits: cost });
                 }
                 job.result = result;
                 job.status = 'completed';
@@ -1234,7 +1341,7 @@ app.post('/api/chat', isAuthenticated, async (req, res) => {
         if (!CHAT_MODELS.has(model)) return res.status(400).json({ error: `Unknown chat model: ${model}` });
         if (!Array.isArray(messages) || !messages.length) return res.status(400).json({ error: 'No messages' });
 
-        const cost = settings.apiMode ? 0 : settings?.modelCosts?.[model] || 1;
+        const cost = settings.apiMode ? 0 : (settings?.modelCosts?.[model] ?? 1);
         if (cost > 0 && (!req.user.credits || req.user.credits < cost)) {
             return res.status(403).json({ error: `Insufficient credits. This model requires ${cost} credits.` });
         }
@@ -1274,20 +1381,14 @@ app.post('/api/chat', isAuthenticated, async (req, res) => {
             : Array.isArray(content) ? content.map(p => p.text || '').join('') : '';
         if (!text.trim()) throw new Error('The model returned no text.');
 
-        const users = req.apiMode ? [] : await storage.getUsers();
-        const idx = users.findIndex(u => u.id === req.user.id);
-        let creditsRemaining;
-        if (idx !== -1) {
-            users[idx].credits = (users[idx].credits || 0) - cost;
-            users[idx].usedCredits = (users[idx].usedCredits || 0) + cost;
-            await storage.setUsers(users);
-            creditsRemaining = users[idx].credits;
-            recordUsage({ user: users[idx], type: 'chat', model, credits: cost });
+        const charged = req.apiMode ? { creditsRemaining: undefined } : await chargeUserCredits(req.user.id, cost);
+        if (charged.user) {
+            recordUsage({ user: charged.user, type: 'chat', model, credits: cost });
         }
-        res.json({ text: text.trim(), creditsRemaining });
+        res.json({ text: text.trim(), creditsRemaining: charged.creditsRemaining });
     } catch (error) {
         logGenerationError(req, 'Chat error:', error);
-        res.status(500).json({ error: error?.message || 'Chat failed.' });
+        res.status(error?.statusCode || 500).json({ error: error?.message || 'Chat failed.' });
     }
 });
 
@@ -1312,7 +1413,7 @@ app.post('/api/generate', isAuthenticated, async (req, res) => {
         if (settings.apiMode && COMFY_TEMPLATES.has(selectedModel)) return res.status(403).json({ error: 'Local workflows are unavailable in API mode.' });
         const cost = settings.apiMode ? 0 : COMFY_TEMPLATES.has(selectedModel)
             ? (settings.modelCosts[selectedModel] ?? COMFY_TEMPLATES.get(selectedModel).cost)
-            : (settings.modelCosts[selectedModel] || 1);
+            : (settings.modelCosts[selectedModel] ?? 1);
 
         // Check if user has enough credits
         if (cost > 0 && (!req.user.credits || req.user.credits < cost)) {
@@ -1545,33 +1646,25 @@ app.post('/api/generate', isAuthenticated, async (req, res) => {
             }
         }
 
-        // Deduct credits from user
-        const users = req.apiMode ? [] : await storage.getUsers();
-        const userIndex = users.findIndex(u => u.id === req.user.id);
-
-        if (userIndex !== -1) {
-            users[userIndex].credits = (users[userIndex].credits || 0) - cost;
-            users[userIndex].usedCredits = (users[userIndex].usedCredits || 0) + cost;
-            await storage.setUsers(users);
-
-            // Update session user object
-            req.user.credits = users[userIndex].credits;
-
-            // Add credits info to response
-            result.creditsRemaining = users[userIndex].credits;
-            result.usedCredits = users[userIndex].usedCredits;
-
-            recordUsage({
-                user: users[userIndex], type: 'image',
-                model: selectedModel, credits: cost, settings
-            });
+        // Deduct credits atomically from user
+        if (!req.apiMode) {
+            const charged = await chargeUserCredits(req.user.id, cost);
+            if (charged.user) {
+                req.user.credits = charged.creditsRemaining;
+                result.creditsRemaining = charged.creditsRemaining;
+                result.usedCredits = charged.usedCredits;
+                recordUsage({
+                    user: charged.user, type: 'image',
+                    model: selectedModel, credits: cost, settings
+                });
+            }
         }
 
         res.json(result);
     } catch (error) {
         logGenerationError(req, 'Error generating content:', error);
         const message = error?.error?.message || error?.message || 'Failed to generate image. Please try again.';
-        res.status(500).json({ error: message });
+        res.status(error?.statusCode || 500).json({ error: message });
     }
 });
 
@@ -1579,18 +1672,17 @@ app.post('/api/generate', isAuthenticated, async (req, res) => {
 app.delete('/api/user/delete', isAuthenticated, async (req, res) => {
     try {
         const userId = req.user.id;
-        
-        const users = await storage.getUsers();
-        
-        const userIndex = users.findIndex(u => u.id === userId);
-        if (userIndex === -1) {
+        const found = await storage.withUserLock('__users__', async () => {
+            const users = await storage.getUsers();
+            const userIndex = users.findIndex(u => u.id === userId);
+            if (userIndex === -1) return false;
+            users.splice(userIndex, 1);
+            await storage.setUsers(users);
+            return true;
+        });
+        if (!found) {
             return res.status(404).json({ error: 'User not found' });
         }
-        
-        // Remove user
-        users.splice(userIndex, 1);
-        
-        await storage.setUsers(users);
         
         // Clear JWT cookie
         clearAuthCookie(res);
@@ -1610,16 +1702,34 @@ app.delete('/api/user/delete', isAuthenticated, async (req, res) => {
 
 // ── IMAGE BLOB API ────────────────────────────────────────────────────────────
 
+function collectBoardMediaRefs(state) {
+    const refs = new Set();
+    if (!state || !Array.isArray(state.nodes)) return refs;
+    for (const node of state.nodes) {
+        const d = node?.data;
+        if (!d || typeof d !== 'object') continue;
+        for (const k of ['imageRef', 'videoRef', 'modelRef']) {
+            if (typeof d[k] === 'string' && d[k]) refs.add(d[k]);
+        }
+    }
+    return refs;
+}
+
 // POST /api/images — upload image blob, returns {id}
 app.post('/api/images', isAuthenticated, async (req, res) => {
     try {
         const { data } = req.body; // base64 data URL
-        if (!data || !data.startsWith('data:')) return res.status(400).json({ error: 'Invalid image data' });
+        if (!data || typeof data !== 'string' || !data.startsWith('data:')) {
+            return res.status(400).json({ error: 'Invalid image data' });
+        }
         const { createHash } = await import('crypto');
         const id = createHash('sha256').update(data).digest('hex').slice(0, 24);
         await storage.saveImage(id, data);
         res.json({ id });
     } catch (e) {
+        if (e.message === 'Invalid media data URL' || e.message === 'Unsupported media type') {
+            return res.status(400).json({ error: e.message });
+        }
         console.error('Image save error:', e);
         res.status(500).json({ error: 'Failed to save image' });
     }
@@ -1633,10 +1743,24 @@ app.get('/api/images/:id', async (req, res) => {
         if (!user && !shareGuest) {
             return res.status(401).json({ error: 'Unauthorized' });
         }
+        if (user) {
+            const users = await storage.getUsers();
+            const fullUser = users.find(u => u.id === user.id);
+            if (!fullUser) return res.status(401).json({ error: 'Unauthorized' });
+        } else if (shareGuest) {
+            // Restrict share-guest access strictly to media referenced by that shared board
+            const hit = await storage.findBoard(shareGuest.boardId);
+            if (!hit?.board?.share?.enabled) return res.status(403).json({ error: 'Forbidden' });
+            const state = await storage.getBoardState(shareGuest.boardId);
+            const allowedRefs = collectBoardMediaRefs(state);
+            if (!allowedRefs.has(req.params.id)) return res.status(403).json({ error: 'Forbidden' });
+        }
         const img = await storage.getImage(req.params.id);
         if (!img) return res.status(404).send();
         res.setHeader('Content-Type', img.mimeType);
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+        res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
         res.send(img.buffer);
     } catch (e) {
         res.status(500).send();
@@ -1654,22 +1778,29 @@ const feedbackLimiter = rateLimit({
 app.post('/api/feedback', isAuthenticated, feedbackLimiter, async (req, res) => {
     try {
         const { type = 'feedback', title, description, runAgent = true, diagnostics = null } = req.body;
-        if (!title || !title.trim() || !description || !description.trim()) {
+        if (!title || typeof title !== 'string' || !title.trim() || !description || typeof description !== 'string' || !description.trim()) {
             return res.status(400).json({ error: 'Title and description are required.' });
         }
 
-        const safeTitle = title.trim();
-        const safeDesc = description.trim();
+        const safeTitle = title.trim().slice(0, 200);
+        const safeDesc = description.trim().slice(0, 10000);
         const userEmail = req.user?.email || req.user?.displayName || 'user';
 
+        // Spawning the autonomous CLI agent (--dangerously-skip-permissions) grants shell/repo execution,
+        // so only administrators may trigger it unless explicitly enabled.
+        const allowAgent = req.user?.isAdmin === true || process.env.ENABLE_AGENT_FOR_USERS === 'true';
         let agentTask = null;
         if (runAgent) {
+            if (!allowAgent) {
+                return res.status(403).json({ error: 'Autonomous agent execution is restricted to administrators.' });
+            }
             const settings = await storage.getSettings().catch(() => ({}));
             agentTask = await runAgentTask({
                 type,
                 title: safeTitle,
                 description: safeDesc,
                 diagnostics,
+                userId: req.user.id,
                 userEmail,
                 repoDir: __dirname,
                 baseBranch: process.env.GIT_BASE_BRANCH || 'coolify',
@@ -1691,10 +1822,13 @@ app.post('/api/feedback', isAuthenticated, feedbackLimiter, async (req, res) => 
     }
 });
 
-// GET /api/agent/status/:taskId — poll progress of autonomous agent
+// GET /api/agent/status/:taskId — poll progress of autonomous agent (owner or admin only)
 app.get('/api/agent/status/:taskId', isAuthenticated, (req, res) => {
     const task = getTask(req.params.taskId);
     if (!task) return res.status(404).json({ error: 'Task not found' });
+    if (!req.user?.isAdmin && task.userId !== req.user?.id) {
+        return res.status(403).json({ error: 'Forbidden' });
+    }
     res.json(task);
 });
 
@@ -1780,12 +1914,14 @@ app.get('/api/boards', isAuthenticated, async (req, res) => {
 });
 
 // POST /api/boards — create or update a board
+const SAFE_BOARD_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
 app.post('/api/boards', isAuthenticated, async (req, res) => {
     try {
         const { name, state, preview, baseUpdatedAt, force } = req.body;
         let { id } = req.body;
 
-        if (!name || !name.trim()) {
+        if (!name || typeof name !== 'string' || !name.trim()) {
             return res.status(400).json({ error: 'Board name is required' });
         }
         if (!state || !state.nodes) {
@@ -1794,6 +1930,14 @@ app.post('/api/boards', isAuthenticated, async (req, res) => {
 
         if (!id) {
             id = `${req.user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        } else if (typeof id !== 'string' || !SAFE_BOARD_ID_RE.test(id)) {
+            return res.status(400).json({ error: 'Invalid board id' });
+        } else {
+            // Prevent IDOR: refuse to overwrite or claim a board id owned by another user
+            const ownerHit = await storage.findBoard(id);
+            if (ownerHit && ownerHit.userId !== req.user.id) {
+                return res.status(403).json({ error: 'Forbidden' });
+            }
         }
 
         const result = await storage.withUserLock(req.user.id, async () => {
@@ -1877,6 +2021,8 @@ app.get('/api/boards/:id/export', isAuthenticated, async (req, res) => {
 // GET /api/boards/:id/versions — list version timestamps (no state payloads)
 app.get('/api/boards/:id/versions', isAuthenticated, async (req, res) => {
     try {
+        const boards = await storage.getBoards(req.user.id);
+        if (!boards.some(b => b.id === req.params.id)) return res.status(404).json({ error: 'Board not found' });
         const versions = await storage.getVersions(req.user.id, req.params.id);
         res.json(versions);
     } catch (error) {
@@ -1887,6 +2033,8 @@ app.get('/api/boards/:id/versions', isAuthenticated, async (req, res) => {
 // GET /api/boards/:id/versions/:idx — restore a specific version state
 app.get('/api/boards/:id/versions/:idx', isAuthenticated, async (req, res) => {
     try {
+        const boards = await storage.getBoards(req.user.id);
+        if (!boards.some(b => b.id === req.params.id)) return res.status(404).json({ error: 'Board not found' });
         const idx = parseInt(req.params.idx, 10);
         if (isNaN(idx) || idx < 0) return res.status(400).json({ error: 'Invalid version index' });
         const state = await storage.getVersionState(req.user.id, req.params.id, idx);
@@ -2433,22 +2581,20 @@ app.patch('/api/admin/users/:id/credits', isAdmin, async (req, res) => {
         const userId = req.params.id;
         const { credits } = req.body;
         
-        if (typeof credits !== 'number' || credits < 0) {
+        if (typeof credits !== 'number' || !Number.isFinite(credits) || credits < 0) {
             return res.status(400).json({ error: 'Invalid credits value' });
         }
-        
-        const users = await storage.getUsers();
-        
-        const userIndex = users.findIndex(u => u.id === userId);
-        if (userIndex === -1) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-        
-        users[userIndex].credits = credits;
-        
-        await storage.setUsers(users);
-        
-        res.json({ message: 'Credits updated successfully', credits: credits });
+
+        const outcome = await storage.withUserLock('__users__', async () => {
+            const users = await storage.getUsers();
+            const userIndex = users.findIndex(u => u.id === userId);
+            if (userIndex === -1) return { status: 404 };
+            users[userIndex].credits = Math.round(credits);
+            await storage.setUsers(users);
+            return { status: 200, credits: users[userIndex].credits };
+        });
+        if (outcome.status === 404) return res.status(404).json({ error: 'User not found' });
+        res.json({ message: 'Credits updated successfully', credits: outcome.credits });
     } catch (error) {
         console.error('Error updating credits:', error);
         res.status(500).json({ error: 'Failed to update credits' });

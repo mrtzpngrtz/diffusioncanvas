@@ -216,14 +216,15 @@ export class FeedbackManager {
                 if (!res.ok) return;
                 const task = await res.json();
 
-                const label = statusMap[task.status] || task.status;
+                const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                const label = statusMap[task.status] || esc(task.status);
                 let html = `<strong>${label}</strong><br>`;
-                html += `<span style="font-size:11px;opacity:0.85;">Branch: <code>${branchName || task.branch}</code></span>`;
+                html += `<span style="font-size:11px;opacity:0.85;">Branch: <code>${esc(branchName || task.branch)}</code></span>`;
 
                 if (task.status === 'completed') {
                     clearInterval(timer);
                     html = `<strong>Changes implemented & pushed to GitHub!</strong><br>` +
-                           `<span style="font-size:11px;">Branch: <code>${task.branch}</code> (Commit: ${task.commitHash || 'done'})</span><br>` +
+                           `<span style="font-size:11px;">Branch: <code>${esc(task.branch)}</code> (Commit: ${esc(task.commitHash || 'done')})</span><br>` +
                            `<span style="font-size:11px;color:var(--text-muted);">Coolify will pick up the branch.</span>`;
                     this.showStatus(html, 'success');
                     this.submitBtn.disabled = false;
@@ -234,7 +235,7 @@ export class FeedbackManager {
                     setTimeout(() => this.close(), 6000);
                 } else if (task.status === 'failed') {
                     clearInterval(timer);
-                    html = `<strong>Agent failed:</strong> ${task.error || 'Unknown error'}`;
+                    html = `<strong>Agent failed:</strong> ${esc(task.error || 'Unknown error')}`;
                     this.showStatus(html, 'error');
                     this.submitBtn.disabled = false;
                 } else {

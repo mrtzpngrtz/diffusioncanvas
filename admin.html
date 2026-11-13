@@ -1583,40 +1583,63 @@ board: ${img.board}` : ''}`;
 
             users.forEach(user => {
                 const tr = document.createElement('tr');
-                tr.innerHTML = `
-                    <td>
-                        <div class="user-cell">
-                            <img src="${user.photo || '/user_placeholder.png'}" 
-                                 alt="" class="user-photo"
-                                 onerror="this.onerror=null; this.src='/user_placeholder.png';">
-                            <span>${user.displayName || 'Unknown'}</span>
-                        </div>
-                    </td>
-                    <td style="font-family: var(--font-mono); color: var(--text-secondary);">${user.email || '-'}</td>
-                    <td>${capitalizeFirst(user.provider)}</td>
-                    <td>
-                        <span class="badge ${user.isAdmin ? 'admin' : ''}">
-                            ${user.isAdmin ? 'Admin' : 'User'}
-                        </span>
-                    </td>
-                    <td>
-                        <input type="number" 
-                               class="input-field" 
-                               style="width: 80px; text-align: center; padding: 6px;"
-                               value="${user.credits || 0}" 
-                               min="0"
-                               onchange="updateCredits('${user.id}', this.value)">
-                    </td>
-                    <td style="font-family: var(--font-mono);">${user.usedCredits || 0}</td>
-                    <td style="color: var(--text-secondary); font-size: 12px;">${formatDate(user.createdAt)}</td>
-                    <td>
-                        <button class="btn btn-danger btn-sm" 
-                                onclick="deleteUser('${user.id}', '${user.displayName}')"
-                                ${user.id === currentUserId ? 'disabled' : ''}>
-                            ${user.id === currentUserId ? 'You' : 'Delete'}
-                        </button>
-                    </td>
-                `;
+
+                const tdUser = document.createElement('td');
+                const cell = document.createElement('div');
+                cell.className = 'user-cell';
+                const img = document.createElement('img');
+                img.className = 'user-photo';
+                img.alt = '';
+                const safePhoto = (typeof user.photo === 'string' && /^https?:\/\//i.test(user.photo)) ? user.photo : '/user_placeholder.png';
+                img.src = safePhoto;
+                img.addEventListener('error', () => { img.src = '/user_placeholder.png'; }, { once: true });
+                const nameSpan = document.createElement('span');
+                nameSpan.textContent = user.displayName || 'Unknown';
+                cell.append(img, nameSpan);
+                tdUser.appendChild(cell);
+
+                const tdEmail = document.createElement('td');
+                tdEmail.style.fontFamily = 'var(--font-mono)';
+                tdEmail.style.color = 'var(--text-secondary)';
+                tdEmail.textContent = user.email || '-';
+
+                const tdProv = document.createElement('td');
+                tdProv.textContent = capitalizeFirst(user.provider);
+
+                const tdRole = document.createElement('td');
+                const badge = document.createElement('span');
+                badge.className = `badge ${user.isAdmin ? 'admin' : ''}`;
+                badge.textContent = user.isAdmin ? 'Admin' : 'User';
+                tdRole.appendChild(badge);
+
+                const tdCredits = document.createElement('td');
+                const credInput = document.createElement('input');
+                credInput.type = 'number';
+                credInput.className = 'input-field';
+                credInput.style.cssText = 'width: 80px; text-align: center; padding: 6px;';
+                credInput.value = String(user.credits || 0);
+                credInput.min = '0';
+                credInput.addEventListener('change', () => updateCredits(user.id, credInput.value));
+                tdCredits.appendChild(credInput);
+
+                const tdUsed = document.createElement('td');
+                tdUsed.style.fontFamily = 'var(--font-mono)';
+                tdUsed.textContent = String(user.usedCredits || 0);
+
+                const tdDate = document.createElement('td');
+                tdDate.style.color = 'var(--text-secondary)';
+                tdDate.style.fontSize = '12px';
+                tdDate.textContent = formatDate(user.createdAt);
+
+                const tdActions = document.createElement('td');
+                const delBtn = document.createElement('button');
+                delBtn.className = 'btn btn-danger btn-sm';
+                delBtn.disabled = user.id === currentUserId;
+                delBtn.textContent = user.id === currentUserId ? 'You' : 'Delete';
+                delBtn.addEventListener('click', () => deleteUser(user.id, user.displayName || user.email || 'user'));
+                tdActions.appendChild(delBtn);
+
+                tr.append(tdUser, tdEmail, tdProv, tdRole, tdCredits, tdUsed, tdDate, tdActions);
                 tbody.appendChild(tr);
             });
 
@@ -1654,15 +1677,21 @@ board: ${img.board}` : ''}`;
 
         // Display Settings
         function displaySettings(settings) {
-            // Populate API Keys
+            // Populate API Keys (never receive raw secrets from server; show masked placeholder when set)
             document.getElementById('comfyUiUrl').value = settings.comfy?.url || '';
-            if (settings.apiKeys) {
-                document.getElementById('googleApiKey').value = settings.apiKeys.googleApiKey || '';
-                document.getElementById('openaiApiKey').value = settings.apiKeys.openaiApiKey || '';
-                document.getElementById('openrouterApiKey').value = settings.apiKeys.openrouterApiKey || '';
-                document.getElementById('anthropicApiKey').value = settings.apiKeys.anthropicApiKey || '';
-                document.getElementById('githubToken').value = settings.apiKeys.githubToken || '';
-            }
+            const keyStatus = settings.apiKeyStatus || {};
+            const setKeyField = (id, field) => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.value = '';
+                el.placeholder = keyStatus[field] ? `Saved (${keyStatus[field]}) — leave blank to keep` : (el.dataset.defaultPlaceholder || el.placeholder);
+                if (!el.dataset.defaultPlaceholder) el.dataset.defaultPlaceholder = el.placeholder;
+            };
+            setKeyField('googleApiKey', 'googleApiKey');
+            setKeyField('openaiApiKey', 'openaiApiKey');
+            setKeyField('openrouterApiKey', 'openrouterApiKey');
+            setKeyField('anthropicApiKey', 'anthropicApiKey');
+            setKeyField('githubToken', 'githubToken');
 
             // Populate Models
             if (settings.agentSettings && settings.agentSettings.model) {
@@ -1681,13 +1710,22 @@ board: ${img.board}` : ''}`;
                 Object.entries(settings.modelCosts).forEach(([model, cost]) => {
                     const div = document.createElement('div');
                     div.className = 'model-cost-item';
-                    div.innerHTML = `
-                        <label>${model}</label>
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-size: 12px; color: var(--text-secondary);">Credits:</span>
-                            <input type="number" name="cost_${model}" value="${cost}" min="0" step="1" class="input-field">
-                        </div>
-                    `;
+                    const lbl = document.createElement('label');
+                    lbl.textContent = model;
+                    const wrap = document.createElement('div');
+                    wrap.style.cssText = 'display: flex; align-items: center; gap: 8px;';
+                    const span = document.createElement('span');
+                    span.style.cssText = 'font-size: 12px; color: var(--text-secondary);';
+                    span.textContent = 'Credits:';
+                    const inp = document.createElement('input');
+                    inp.type = 'number';
+                    inp.name = `cost_${model}`;
+                    inp.value = String(cost);
+                    inp.min = '0';
+                    inp.step = '1';
+                    inp.className = 'input-field';
+                    wrap.append(span, inp);
+                    div.append(lbl, wrap);
                     container.appendChild(div);
                 });
             }
@@ -1796,15 +1834,19 @@ board: ${img.board}` : ''}`;
                 modelPrices[input.name.replace('price_', '')] = parseFloat(input.value) || 0;
             });
 
-            // Collect API keys
+            // Collect API keys (only send non-empty fields so blank inputs keep existing stored keys)
             const comfy = { url: document.getElementById('comfyUiUrl').value.trim() };
-            const apiKeys = {
-                googleApiKey: document.getElementById('googleApiKey').value.trim(),
-                openaiApiKey: document.getElementById('openaiApiKey').value.trim(),
-                openrouterApiKey: document.getElementById('openrouterApiKey').value.trim(),
-                anthropicApiKey: document.getElementById('anthropicApiKey').value.trim(),
-                githubToken: document.getElementById('githubToken').value.trim()
-            };
+            const apiKeys = {};
+            for (const [id, field] of [
+                ['googleApiKey', 'googleApiKey'],
+                ['openaiApiKey', 'openaiApiKey'],
+                ['openrouterApiKey', 'openrouterApiKey'],
+                ['anthropicApiKey', 'anthropicApiKey'],
+                ['githubToken', 'githubToken']
+            ]) {
+                const v = document.getElementById(id).value.trim();
+                if (v) apiKeys[field] = v;
+            }
 
             // Collect Agent & Chat model selections
             const agentSettings = {

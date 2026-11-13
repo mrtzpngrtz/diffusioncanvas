@@ -72,7 +72,13 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
         });
         const login = await call('/auth/local/login', { method: 'POST', body: { email: 'test@example.test', password: 'test-password' } });
         assert.equal(login.status, 200, output);
+        const loginBody = await login.json();
+        assert.equal(loginBody.user.password, undefined, 'Password hash must never be exposed');
         const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+        assert.equal((await (await call('/api/user', { cookie })).json()).user.password, undefined);
+        // Non-admin user cannot access admin endpoints, feedback agent, or overwrite another user's board id
+        assert.equal((await call('/api/feedback', { cookie, method: 'POST', body: { title: 't', description: 'd', runAgent: true } })).status, 403);
+        assert.equal((await call('/api/images', { cookie, method: 'POST', body: { data: 'data:image/svg+xml;base64,PHN2Zz4=' } })).status, 400);
         assert.equal((await call('/api/api-mode', { method: 'POST', body: { apiKeys: { googleApiKey: 12 } } })).status, 400);
         const ownKeys = { googleApiKey: 'own-google', openaiApiKey: 'own-openai', bflApiKey: 'own-bfl', openrouterApiKey: 'own-openrouter', replicateApiToken: 'own-replicate' };
         const created = await call('/api/api-mode', { method: 'POST', cookie, body: {} });
@@ -101,6 +107,13 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
             assert.equal((await call('/api/api-example', { ...options, method: 'DELETE' })).status, 403);
         }
         const otherBoard = await (await call('/api/boards', { cookie, method: 'POST', body: { name: 'Private', state: sourceState } })).json();
+        assert.equal((await call('/api/boards', { cookie: adminCookie, method: 'POST', body: { id: otherBoard.id, name: 'Hijacked', state: sourceState } })).status, 403);
+        assert.equal((await call('/api/boards', { cookie, method: 'POST', body: { id: '../escape', name: 'Bad', state: sourceState } })).status, 400);
+        // Admin settings never leak raw API keys and admin users list never leaks password hashes
+        const adminSettings = await (await call('/api/admin/settings', { cookie: adminCookie })).json();
+        assert.equal(adminSettings.apiKeys?.openaiApiKey || '', '');
+        const adminUsers = await (await call('/api/admin/users', { cookie: adminCookie })).json();
+        assert.ok(adminUsers.every(u => u.password === undefined));
         assert.equal((await call('/api/api-example', { cookie: adminCookie, method: 'POST', body: { boardId: otherBoard.id } })).status, 404);
         assert.equal((await call('/api/api-example', { cookie: adminCookie, method: 'POST', body: { boardId: sourceBoard.id } })).status, 200);
         const exampleResponse = await call('/api/api-example', { token });

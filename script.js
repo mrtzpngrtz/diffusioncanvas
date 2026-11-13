@@ -1036,9 +1036,9 @@ Object.assign(App.prototype, {
             this._updateBoardsFooter(boards.length, totalSize);
 
             listEl.innerHTML = `<div class="boards-grid">${boards.map(b => `
-                <div class="board-card${b.id === this.currentBoardId ? ' active' : ''}" data-id="${b.id}">
+                <div class="board-card${b.id === this.currentBoardId ? ' active' : ''}" data-id="${this._escHtml(b.id)}">
                     <div class="board-card-preview">
-                        ${b.preview
+                        ${(typeof b.preview === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(b.preview))
                             ? `<img src="${b.preview}" alt="preview" class="board-card-img">`
                             : `<div class="board-card-no-preview">no preview</div>`}
                         ${b.id === this.currentBoardId ? '<div class="board-card-badge">active</div>' : ''}
@@ -1046,7 +1046,7 @@ Object.assign(App.prototype, {
                     <div class="board-card-meta">
                         <div class="board-card-name-row">
                             <span class="board-card-name">${this._escHtml(b.name)}</span>
-                            <button class="board-icon-btn board-rename-btn" data-id="${b.id}" data-name="${this._escHtml(b.name)}" title="Rename"><svg class="icon"><use href="#i-pencil"/></svg></button>
+                            <button class="board-icon-btn board-rename-btn" data-id="${this._escHtml(b.id)}" data-name="${this._escHtml(b.name)}" title="Rename"><svg class="icon"><use href="#i-pencil"/></svg></button>
                         </div>
                         <div class="board-card-info">
                             <div class="board-card-dates">
@@ -1054,18 +1054,18 @@ Object.assign(App.prototype, {
                                 <span>Updated ${this._fmtDate(b.updatedAt)}</span>
                             </div>
                             <div class="board-card-size">
-                                <div>${b.nodeCount || 0} nodes</div>
+                                <div>${Number(b.nodeCount) || 0} nodes</div>
                                 <div>${this._fmtBytes(b.size || 0)}</div>
                             </div>
                         </div>
                         <div class="board-card-actions">
-                            <button class="board-btn board-load-btn" data-id="${b.id}"><svg class="icon"><use href="#i-upload"/></svg>Load</button>
-                            <button class="board-btn board-share-btn${b.share?.enabled ? ' shared-active' : ''}" data-id="${b.id}" data-name="${this._escHtml(b.name)}" title="Share board with link and password"><svg class="icon"><use href="#i-share"/></svg>${b.share?.enabled ? 'Shared' : 'Share'}</button>
-                            <button class="board-btn board-download-btn" data-id="${b.id}"><svg class="icon"><use href="#i-download"/></svg>Download</button>
-                            <button class="board-btn board-versions-btn" data-id="${b.id}" data-name="${this._escHtml(b.name)}"><svg class="icon"><use href="#i-refresh"/></svg>Versions</button>
-                            <button class="board-btn board-delete-btn" data-id="${b.id}" title="Delete"><svg class="icon"><use href="#i-trash"/></svg></button>
+                            <button class="board-btn board-load-btn" data-id="${this._escHtml(b.id)}"><svg class="icon"><use href="#i-upload"/></svg>Load</button>
+                            <button class="board-btn board-share-btn${b.share?.enabled ? ' shared-active' : ''}" data-id="${this._escHtml(b.id)}" data-name="${this._escHtml(b.name)}" title="Share board with link and password"><svg class="icon"><use href="#i-share"/></svg>${b.share?.enabled ? 'Shared' : 'Share'}</button>
+                            <button class="board-btn board-download-btn" data-id="${this._escHtml(b.id)}"><svg class="icon"><use href="#i-download"/></svg>Download</button>
+                            <button class="board-btn board-versions-btn" data-id="${this._escHtml(b.id)}" data-name="${this._escHtml(b.name)}"><svg class="icon"><use href="#i-refresh"/></svg>Versions</button>
+                            <button class="board-btn board-delete-btn" data-id="${this._escHtml(b.id)}" title="Delete"><svg class="icon"><use href="#i-trash"/></svg></button>
                         </div>
-                        <div class="board-versions-panel" id="vp-${b.id}" style="display:none;"></div>
+                        <div class="board-versions-panel" id="vp-${this._escHtml(b.id)}" style="display:none;"></div>
                     </div>
                 </div>
             `).join('')}</div>`;
@@ -1711,7 +1711,12 @@ Object.assign(App.prototype, {
     },
 
     _escHtml(str) {
-        return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     },
 
     _fmtDate(iso) {

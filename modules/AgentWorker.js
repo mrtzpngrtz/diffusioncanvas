@@ -31,6 +31,7 @@ export async function runAgentTask({
     title,
     description,
     diagnostics = null,
+    userId = null,
     userEmail = 'user',
     repoDir,
     baseBranch = 'coolify',
@@ -49,6 +50,7 @@ export async function runAgentTask({
 
     const taskRecord = {
         id: taskId,
+        userId,
         type,
         title,
         branch: branchName,
@@ -76,26 +78,29 @@ export async function runAgentTask({
             await fsp.mkdir(tempBase, { recursive: true });
             log(`Starting agent task for: "${title}" (type: ${type})`);
 
-            // Authenticated GitHub Remote URL
+            // Authenticated GitHub Remote URL (pass token via git config header, not URL)
             let pushRemoteUrl = null;
+            let gitAuthHeader = null;
             const effectiveGithubToken = githubToken || process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
             const effectiveAnthropicApiKey = anthropicApiKey || process.env.ANTHROPIC_API_KEY;
 
             try {
                 const { stdout: remoteOut } = await execFileAsync('git', ['remote', 'get-url', 'origin'], { cwd: repoDir });
                 const baseRemote = remoteOut.trim();
+                pushRemoteUrl = baseRemote;
                 if (effectiveGithubToken && baseRemote.startsWith('https://github.com/')) {
-                    const u = new URL(baseRemote);
-                    u.username = 'x-access-token';
-                    u.password = effectiveGithubToken;
-                    pushRemoteUrl = u.toString();
-                } else {
-                    pushRemoteUrl = baseRemote;
+                    const basic = Buffer.from(`x-access-token:${effectiveGithubToken}`, 'utf8').toString('base64');
+                    gitAuthHeader = `AUTHORIZATION: basic ${basic}`;
                 }
             } catch (rErr) {
                 log(`Notice: Could not read remote: ${rErr.message}`);
                 pushRemoteUrl = 'origin';
             }
+
+            const gitExec = (args, opts = {}) => {
+                if (!gitAuthHeader) return execFileAsync('git', args, opts);
+                return execFileAsync('git', ['-c', `http.https://github.com/.extraheader=${gitAuthHeader}`, ...args], opts);
+            };
 
             // 1. Clone repo into workspace
             taskRecord.status = 'cloning';
@@ -112,7 +117,7 @@ export async function runAgentTask({
             }
 
             if (!cloneSuccess && pushRemoteUrl && pushRemoteUrl !== 'origin') {
-                await execFileAsync('git', ['clone', '--depth', '1', '--branch', baseBranch, pushRemoteUrl, workspaceDir], {
+                await gitExec(['clone', '--depth', '1', '--branch', baseBranch, pushRemoteUrl, workspaceDir], {
                     timeout: 90000
                 });
             }
@@ -196,7 +201,7 @@ Implement the requested changes now.`;
             log(`Pushing branch ${branchName} to GitHub...`);
 
             const targetPushUrl = (pushRemoteUrl && pushRemoteUrl !== 'origin') ? pushRemoteUrl : 'origin';
-            await execFileAsync('git', ['push', '-u', targetPushUrl, `${branchName}:${branchName}`], {
+            await gitExec(['push', '-u', targetPushUrl, `${branchName}:${branchName}`], {
                 cwd: workspaceDir,
                 timeout: 60000
             });
@@ -207,7 +212,7 @@ Implement the requested changes now.`;
                 log(`AGENT_AUTO_MERGE active: merging into ${baseBranch}...`);
                 await execFileAsync('git', ['checkout', baseBranch], { cwd: workspaceDir });
                 await execFileAsync('git', ['merge', branchName, '--no-ff', '-m', `Merge branch '${branchName}' via Diffusion Canvas Agent`], { cwd: workspaceDir });
-                await execFileAsync('git', ['push', targetPushUrl, baseBranch], { cwd: workspaceDir });
+                await gitExec(['push', targetPushUrl, baseBranch], { cwd: workspaceDir });
                 log(`Direct push to ${baseBranch} completed. Live deployment triggered.`);
             }
 

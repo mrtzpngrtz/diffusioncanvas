@@ -278,15 +278,24 @@ export class PromptNode extends NodeBase {
             entries.forEach((entry, idx) => {
                 const row = document.createElement('div');
                 row.className = 'prompt-library-item';
-                row.innerHTML = `<span class="prompt-library-item-name" title="${entry.text}">${entry.name}</span><button class="prompt-library-del" data-idx="${idx}" title="Delete">✕</button>`;
-                row.querySelector('.prompt-library-item-name').addEventListener('click', () => {
+                const nameEl = document.createElement('span');
+                nameEl.className = 'prompt-library-item-name';
+                nameEl.title = entry.text || '';
+                nameEl.textContent = entry.name || '';
+                const delBtn = document.createElement('button');
+                delBtn.className = 'prompt-library-del';
+                delBtn.dataset.idx = String(idx);
+                delBtn.title = 'Delete';
+                delBtn.textContent = '✕';
+                row.append(nameEl, delBtn);
+                nameEl.addEventListener('click', () => {
                     textarea.value = entry.text;
                     node.data.prompt = entry.text;
                     updateCounter(entry.text);
                     callbacks.updateGenerateButton(node);
                     libraryPanel.style.display = 'none';
                 });
-                row.querySelector('.prompt-library-del').addEventListener('click', (e) => {
+                delBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const lib = loadLibrary();
                     lib.splice(idx, 1);

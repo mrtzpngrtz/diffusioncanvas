@@ -40,8 +40,42 @@ function sameSnapshot(entry, snapshot) {
     catch { return false; }
 }
 
-function stateFile(boardId)    { return path.join(DATA_DIR, `state_${boardId}.json`); }
-function versionsFile(boardId) { return path.join(DATA_DIR, `versions_${boardId}.json`); }
+const SAFE_BOARD_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const SAFE_IMAGE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const ALLOWED_BLOB_MIMES = new Map([
+    ['image/png', 'png'],
+    ['image/jpeg', 'jpg'],
+    ['image/jpg', 'jpg'],
+    ['image/webp', 'webp'],
+    ['image/gif', 'gif'],
+    ['video/mp4', 'mp4'],
+    ['video/webm', 'webm'],
+    ['model/glb', 'glb'],
+    ['model/gltf', 'gltf'],
+    ['model/obj', 'obj'],
+    ['model/fbx', 'fbx'],
+    ['model/stl', 'stl'],
+    ['text/gltf', 'gltf'],
+    ['text/obj', 'obj'],
+    ['application/octet-stream', 'bin']
+]);
+
+function assertSafeBoardId(boardId) {
+    if (typeof boardId !== 'string' || !SAFE_BOARD_ID_RE.test(boardId)) {
+        throw new Error('Invalid board id');
+    }
+    return boardId;
+}
+
+function assertSafeImageId(id) {
+    if (typeof id !== 'string' || !SAFE_IMAGE_ID_RE.test(id)) {
+        throw new Error('Invalid image id');
+    }
+    return id;
+}
+
+function stateFile(boardId)    { return path.join(DATA_DIR, `state_${assertSafeBoardId(boardId)}.json`); }
+function versionsFile(boardId) { return path.join(DATA_DIR, `versions_${assertSafeBoardId(boardId)}.json`); }
 
 // ── Per-user write lock ───────────────────────────────────────────────────────
 // The board list is stored as one blob per user, so every write is a
@@ -360,10 +394,17 @@ export const storage = {
     // Writing it again would only reset the file's mtime — and that mtime is
     // the one honest record of when the image was made.
     async saveImage(id, dataUrl) {
+        assertSafeImageId(id);
+        const match = typeof dataUrl === 'string' && dataUrl.match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+        if (!match) throw new Error('Invalid media data URL');
+        const mime = match[1].toLowerCase();
+        const ext = ALLOWED_BLOB_MIMES.get(mime);
+        if (!ext) throw new Error('Unsupported media type');
+        const base64 = match[2];
         if (useRedis()) {
             const r = await getRedis();
             if (await r.exists(`image:${id}`)) return;
-            await r.set(`image:${id}`, dataUrl);
+            await r.set(`image:${id}`, `data:${mime};base64,${base64}`);
             // Redis keys carry no timestamp of their own — keep one alongside
             await r.set(`image_ts:${id}`, String(Date.now()));
             return;
@@ -371,9 +412,6 @@ export const storage = {
         const dir = path.join(DATA_DIR, 'images');
         await fs.mkdir(dir, { recursive: true });
         // Store raw binary to avoid double-base64 waste
-        const base64 = dataUrl.split(',')[1] || '';
-        const mime   = (dataUrl.split(';')[0] || 'data:image/png').slice(5);
-        const ext    = mime.split('/')[1] || 'png';
         const file   = path.join(dir, `${id}.${ext}`);
         try {
             await fs.access(file);
@@ -384,6 +422,7 @@ export const storage = {
     },
 
     async getImage(id) {
+        if (typeof id !== 'string' || !SAFE_IMAGE_ID_RE.test(id)) return null;
         if (useRedis()) {
             const r = await getRedis();
             const val = await r.get(`image:${id}`);
