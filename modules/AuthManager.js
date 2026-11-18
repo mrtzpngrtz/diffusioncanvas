@@ -1,4 +1,5 @@
 import { apiFetch, startApiMode, endApiMode, isApiMode, getApiKeys, updateApiKeys } from './ApiSession.js';
+import { updateModelPricing } from './ModelPricing.js';
 
 export class AuthManager {
     constructor() {
@@ -50,6 +51,9 @@ export class AuthManager {
         try {
             const response = await fetch('/api/config');
             const config = await response.json();
+            if (config.modelCosts || config.modelPrices) {
+                updateModelPricing(config.modelCosts, config.modelPrices);
+            }
             if (config.desktop) {
                 document.body.classList.add('desktop-mode');
                 await startApiMode();

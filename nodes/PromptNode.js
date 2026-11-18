@@ -1,10 +1,11 @@
 import { NodeBase } from './NodeBase.js';
 import { getPreference, setPreference } from '../modules/ApiSession.js';
+import { PROMPT_IMAGE_MODELS, getPromptOptionLabel } from '../modules/ModelPricing.js';
 
 // Local ComfyUI image workflows, registered from GET /api/workflows at boot.
 const EXTRA_IMAGE_MODELS = [];
 export function registerImageModels(list) {
-    for (const t of list || []) if (t.kind === 'image') EXTRA_IMAGE_MODELS.push({ id: t.id, label: t.label });
+    for (const t of list || []) if (t.kind === 'image') EXTRA_IMAGE_MODELS.push({ id: t.id, label: t.label, cost: t.cost });
 }
 export function imageModelLabel(id) {
     return EXTRA_IMAGE_MODELS.find(m => m.id === id)?.label || null;
@@ -48,23 +49,7 @@ export class PromptNode extends NodeBase {
                     <button class="icon-btn node-clone prompt-clone-btn" title="Clone Node"><svg class="icon"><use href="#i-copy"/></svg></button>
                 </div>
                 <select class="model-select">
-                    <option value="gemini-3.1-flash-image">Nano Banana Flash (image edit)</option>
-                    <option value="gemini-3-pro-image">Nano Banana Pro (image edit)</option>
-                    <option value="gemini-2.5-flash-image">Nano Banana (image edit)</option>
-                    <option value="imagen-4.0-ultra-generate-001">Imagen Ultra (text to image)</option>
-                    <option value="imagen-4.0-fast-generate-001">Imagen Fast (text to image)</option>
-                    <option value="gpt-image-2.6-sunburst">GPT Image 2.6 Sunburst (text &amp; edit)</option>
-                    <option value="gpt-image-2.6-flare">GPT Image 2.6 Flare (text &amp; edit)</option>
-                    <option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst (text &amp; edit)</option>
-                    <option value="gpt-image-2.5-flare">GPT Image 2.5 Flare (text &amp; edit)</option>
-                    <option value="gpt-image-2-2026-04-21">GPT Image 2 (text &amp; edit)</option>
-                    <option value="gpt-image-1.5">GPT Image 1.5 (text &amp; edit)</option>
-                    <option value="flux-2-pro-preview">FLUX.2 Pro (text &amp; edit)</option>
-                    <option value="flux-2-pro">FLUX.2 Pro · fixed (text &amp; edit)</option>
-                    <option value="flux-2-flex">FLUX.2 Flex (text &amp; edit)</option>
-                    <option value="flux-2-klein-9b-preview">FLUX.2 Klein (text &amp; edit)</option>
-                    <option value="flux-2-klein-9b">FLUX.2 Klein · fixed (text &amp; edit)</option>
-                    <option value="flux-2-max">FLUX.2 Max (text &amp; edit)</option>
+                    ${PROMPT_IMAGE_MODELS.map(m => `<option value="${m.id}">${getPromptOptionLabel(m.id)}</option>`).join('\n                    ')}
                 </select>
                 <div class="aspect-ratio-row">
                 <select class="aspect-ratio-select">
@@ -196,7 +181,8 @@ export class PromptNode extends NodeBase {
         for (const m of EXTRA_IMAGE_MODELS) {
             const opt = document.createElement('option');
             opt.value = m.id;
-            opt.textContent = `${m.label} (local)`;
+            const costBadge = m.cost ? `${m.cost} Credits` : 'Free';
+            opt.textContent = `${m.label} (local · ${costBadge})`;
             modelSelect.appendChild(opt);
         }
         modelSelect.addEventListener('change', (e) => {

@@ -1,4 +1,5 @@
 import { NodeBase } from './NodeBase.js';
+import { getModelBadge } from '../modules/ModelPricing.js';
 
 // Image → 3D via Replicate. The server resolves each model's input schema at
 // runtime and maps these generic settings onto the fields the model exposes.
@@ -19,7 +20,10 @@ export class ImageTo3DNode extends NodeBase {
         nodeEl.style.top = `${y}px`;
 
         const modelOptions = Object.entries(IMAGE_TO_3D_MODELS)
-            .map(([id, m]) => `<option value="${id}">${m.label}</option>`).join('');
+            .map(([id, m]) => {
+                const badge = getModelBadge(id);
+                return `<option value="${id}">${m.label}${badge ? ` (${badge})` : ''}</option>`;
+            }).join('');
 
         nodeEl.innerHTML = `
             ${this.createNodeHeader('Image → 3D', 'i-cube')}

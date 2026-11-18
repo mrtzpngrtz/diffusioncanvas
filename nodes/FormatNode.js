@@ -1,8 +1,25 @@
 import { NodeBase } from './NodeBase.js';
+import { getFormatOptionLabel } from '../modules/ModelPricing.js';
 
 // Format Changer — re-frames a connected image to a new aspect ratio using an
 // image-edit model. The prompt is composed from the target format plus the
 // selected "helper" instructions; it stays editable.
+
+export const FORMAT_MODELS = [
+    { id: 'gemini-3.1-flash-image', name: 'Nano Banana Flash' },
+    { id: 'gemini-3-pro-image', name: 'Nano Banana Pro' },
+    { id: 'gemini-2.5-flash-image', name: 'Nano Banana' },
+    { id: 'gpt-image-2.6-sunburst', name: 'GPT Image 2.6 Sunburst' },
+    { id: 'gpt-image-2.6-flare', name: 'GPT Image 2.6 Flare' },
+    { id: 'gpt-image-2.5-sunburst', name: 'GPT Image 2.5 Sunburst' },
+    { id: 'gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare' },
+    { id: 'gpt-image-2-2026-04-21', name: 'GPT Image 2' },
+    { id: 'gpt-image-1.5', name: 'GPT Image 1.5' },
+    { id: 'flux-2-pro-preview', name: 'FLUX.2 Pro' },
+    { id: 'flux-2-flex', name: 'FLUX.2 Flex' },
+    { id: 'flux-2-klein-9b-preview', name: 'FLUX.2 Klein' },
+    { id: 'flux-2-max', name: 'FLUX.2 Max' }
+];
 
 export const FORMATS = [
     { ratio: '1:1',  label: 'Square' },
@@ -77,19 +94,7 @@ export class FormatNode extends NodeBase {
             ${this.createConnectionPoints(nodeId, true, true)}
             <div class="node-actions">
                 <select class="model-select format-model-select model-indicator-select" title="Model">
-                    <option value="gemini-3.1-flash-image">Nano Banana Flash</option>
-                    <option value="gemini-3-pro-image">Nano Banana Pro</option>
-                    <option value="gemini-2.5-flash-image">Nano Banana</option>
-                    <option value="gpt-image-2.6-sunburst">GPT Image 2.6 Sunburst</option>
-                    <option value="gpt-image-2.6-flare">GPT Image 2.6 Flare</option>
-                    <option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst</option>
-                    <option value="gpt-image-2.5-flare">GPT Image 2.5 Flare</option>
-                    <option value="gpt-image-2-2026-04-21">GPT Image 2</option>
-                    <option value="gpt-image-1.5">GPT Image 1.5</option>
-                    <option value="flux-2-pro-preview">FLUX.2 Pro</option>
-                    <option value="flux-2-flex">FLUX.2 Flex</option>
-                    <option value="flux-2-klein-9b-preview">FLUX.2 Klein</option>
-                    <option value="flux-2-max">FLUX.2 Max</option>
+                    ${FORMAT_MODELS.map(m => `<option value="${m.id}">${getFormatOptionLabel(m.id, m.name)}</option>`).join('\n                    ')}
                 </select>
                 <button class="node-btn generate-btn" disabled>Change Format</button>
             </div>

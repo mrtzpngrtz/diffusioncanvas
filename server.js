@@ -408,7 +408,9 @@ app.get('/api/config', async (req, res) => {
     try {
         const settings = await storage.getSettings().catch(() => ({}));
         res.json({
-            chatDefaultModel: settings?.chatSettings?.defaultModel || 'anthropic/claude-sonnet-5'
+            chatDefaultModel: settings?.chatSettings?.defaultModel || 'anthropic/claude-sonnet-5',
+            modelCosts: settings?.modelCosts || {},
+            modelPrices: settings?.modelPrices || {}
         });
     } catch {
         res.json({ chatDefaultModel: 'anthropic/claude-sonnet-5' });

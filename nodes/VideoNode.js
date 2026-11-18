@@ -1,4 +1,5 @@
 import { NodeBase } from './NodeBase.js';
+import { getModelBadge } from '../modules/ModelPricing.js';
 
 // Capability table — mirrors GET https://openrouter.ai/api/v1/videos/models
 // (Seedance) and the Gemini Omni Flash Interactions API (Google direct).
@@ -36,6 +37,7 @@ export function registerVideoModels(list) {
         if (t.kind !== 'video') continue;
         VIDEO_MODELS[t.id] = {
             label: t.label, provider: 'comfyui', local: true,
+            cost: t.cost,
             resolutions: t.caps?.resolutions || ['auto'],
             ratios: t.caps?.ratios || ['16:9'],
             durations: t.caps?.durations || null,
@@ -53,7 +55,12 @@ export class VideoNode extends NodeBase {
         nodeEl.style.top = `${y}px`;
 
         const modelOptions = Object.entries(VIDEO_MODELS)
-            .map(([id, m]) => `<option value="${id}">${m.label}</option>`).join('');
+            .map(([id, m]) => {
+                const badge = m.local
+                    ? `local · ${m.cost ? m.cost + ' Credits' : 'Free'}`
+                    : getModelBadge(id, { unit: '/s' });
+                return `<option value="${id}">${m.label}${badge ? ` (${badge})` : ''}</option>`;
+            }).join('');
 
         nodeEl.innerHTML = `
             ${this.createNodeHeader('Video Prompt', 'i-film')}

@@ -1,4 +1,5 @@
 import { NodeBase } from './NodeBase.js';
+import { getModelBadge } from '../modules/ModelPricing.js';
 
 // LLM chat node (text only). Connected images are attached to the message.
 // Any assistant reply can be turned into a Prompt node — with the same
@@ -33,7 +34,10 @@ export class ChatNode extends NodeBase {
         nodeEl.style.width = '360px';
 
         const modelOptions = Object.entries(CHAT_MODELS)
-            .map(([id, m]) => `<option value="${id}">${m.label}</option>`).join('');
+            .map(([id, m]) => {
+                const badge = getModelBadge(id);
+                return `<option value="${id}">${m.label}${badge ? ` (${badge})` : ''}</option>`;
+            }).join('');
 
         nodeEl.innerHTML = `
             ${this.createNodeHeader('Assistant', 'i-chat')}

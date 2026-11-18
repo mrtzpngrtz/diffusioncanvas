@@ -1,4 +1,5 @@
 import { NodeBase } from './NodeBase.js';
+import { getFormatOptionLabel } from '../modules/ModelPricing.js';
 
 // Outpaint / crop node — drag the frame outward past the connected image and
 // the padded canvas (image + blank borders) goes to an image-edit model with an
@@ -12,6 +13,22 @@ const MAX_CROP = 0.45;        // and shrink by at most 45 %, so something is lef
 const MIN_SPAN = 0.1;         // never crop an axis below 10 % of the image
 const HANDLE = 14;            // handle hit size in CSS px
 const FILL = '#ffffff';       // blank-canvas colour the prompt refers to
+
+export const OUTPAINT_MODELS = [
+    { id: 'gemini-3.1-flash-image', name: 'Nano Banana Flash' },
+    { id: 'gemini-3-pro-image', name: 'Nano Banana Pro' },
+    { id: 'gemini-2.5-flash-image', name: 'Nano Banana' },
+    { id: 'gpt-image-2.6-sunburst', name: 'GPT Image 2.6 Sunburst' },
+    { id: 'gpt-image-2.6-flare', name: 'GPT Image 2.6 Flare' },
+    { id: 'gpt-image-2.5-sunburst', name: 'GPT Image 2.5 Sunburst' },
+    { id: 'gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare' },
+    { id: 'gpt-image-2-2026-04-21', name: 'GPT Image 2' },
+    { id: 'gpt-image-1.5', name: 'GPT Image 1.5' },
+    { id: 'flux-2-pro-preview', name: 'FLUX.2 Pro' },
+    { id: 'flux-2-flex', name: 'FLUX.2 Flex' },
+    { id: 'flux-2-klein-9b-preview', name: 'FLUX.2 Klein' },
+    { id: 'flux-2-max', name: 'FLUX.2 Max' }
+];
 
 export function buildOutpaintPrompt() {
     return 'Outpaint this image. The plain white areas around the picture are empty canvas: fill them by naturally continuing the scene — extend backgrounds, surfaces, textures, perspective and lighting seamlessly. Keep the original picture content exactly as it is, do not crop or move it, and add nothing that contradicts it. Output the complete canvas as one coherent image.';
@@ -72,18 +89,7 @@ export class OutpaintNode extends NodeBase {
             ${this.createConnectionPoints(nodeId, true, true)}
             <div class="node-actions">
                 <select class="model-select outpaint-model-select model-indicator-select" title="Model">
-                    <option value="gemini-3.1-flash-image">Nano Banana Flash</option>
-                    <option value="gemini-3-pro-image">Nano Banana Pro</option>
-                    <option value="gemini-2.5-flash-image">Nano Banana</option>
-                    <option value="gpt-image-2.6-sunburst">GPT Image 2.6 Sunburst</option>
-                    <option value="gpt-image-2.6-flare">GPT Image 2.6 Flare</option>
-                    <option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst</option>
-                    <option value="gpt-image-2.5-flare">GPT Image 2.5 Flare</option>
-                    <option value="gpt-image-2-2026-04-21">GPT Image 2</option>
-                    <option value="gpt-image-1.5">GPT Image 1.5</option>
-                    <option value="flux-2-pro-preview">FLUX.2 Pro</option>
-                    <option value="flux-2-flex">FLUX.2 Flex</option>
-                    <option value="flux-2-max">FLUX.2 Max</option>
+                    ${OUTPAINT_MODELS.map(m => `<option value="${m.id}">${getFormatOptionLabel(m.id, m.name)}</option>`).join('\n                    ')}
                 </select>
                 <button class="node-btn generate-btn" disabled>Outpaint</button>
             </div>
