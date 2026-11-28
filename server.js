@@ -1655,7 +1655,7 @@ app.post('/api/generate', isAuthenticated, async (req, res) => {
                 req.user.credits = charged.creditsRemaining;
                 result.creditsRemaining = charged.creditsRemaining;
                 result.usedCredits = charged.usedCredits;
-                recordUsage({
+                await recordUsage({
                     user: charged.user, type: 'image',
                     model: selectedModel, credits: cost, settings
                 });
@@ -2068,14 +2068,22 @@ app.patch('/api/boards/:id', isAuthenticated, async (req, res) => {
     }
 });
 
-// DELETE /api/boards/:id — delete a board
+// DELETE /api/boards/:id — delete a board and its state/version history
 app.delete('/api/boards/:id', isAuthenticated, async (req, res) => {
     try {
+        let existed = false;
         await storage.withUserLock(req.user.id, async () => {
             const boards = await storage.getBoards(req.user.id);
             const filtered = boards.filter(b => b.id !== req.params.id);
+            existed = filtered.length !== boards.length;
             await storage.setBoards(req.user.id, filtered);
         });
+        if (existed) {
+            await storage.deleteBoardData(req.user.id, req.params.id).catch(err => {
+                console.warn('Board data cleanup warning:', err.message);
+            });
+            imageIndexCache = { at: 0, map: null };
+        }
         res.json({ message: 'Board deleted' });
     } catch (error) {
         console.error('Error deleting board:', error);
@@ -2202,28 +2210,30 @@ app.post('/api/share/access/:id', async (req, res) => {
 });
 
 
-// GET /api/admin/storage — per-user board storage stats (admin only)
+// GET /api/admin/storage — per-user board storage + media blob stats (admin only)
 app.get('/api/admin/storage', isAdmin, async (req, res) => {
     try {
         const users = await storage.getUsers();
-        let totalBytes = 0;
+        let boardBytes = 0;
         const result = [];
 
         for (const user of users) {
             const boards = await storage.getBoards(user.id);
             let userBytes = 0;
-            const boardStats = boards.map(b => {
-                const bytes = JSON.stringify(b).length;
+            const boardStats = [];
+            for (const b of boards) {
+                const state = await storage.getBoardState(b.id);
+                const bytes = JSON.stringify(b).length + (state ? JSON.stringify(state).length : 0);
                 userBytes += bytes;
-                return {
+                boardStats.push({
                     id: b.id,
                     name: b.name,
-                    nodeCount: b.state?.nodes?.length || 0,
+                    nodeCount: state?.nodes?.length || 0,
                     bytes,
                     updatedAt: b.updatedAt
-                };
-            });
-            totalBytes += userBytes;
+                });
+            }
+            boardBytes += userBytes;
             result.push({
                 id: user.id,
                 displayName: user.displayName || user.email,
@@ -2234,11 +2244,107 @@ app.get('/api/admin/storage', isAdmin, async (req, res) => {
             });
         }
 
+        const images = await storage.listImages(Infinity);
+        const mediaBytes = images.reduce((sum, img) => sum + (img.bytes || 0), 0);
+        const info = storage.getStorageInfo();
+
         result.sort((a, b) => b.totalBytes - a.totalBytes);
-        res.json({ totalBytes, users: result });
+        res.json({
+            backend: info.backend,
+            dataDir: info.backend === 'disk' ? info.dataDir : null,
+            boardBytes,
+            mediaBytes,
+            mediaCount: images.length,
+            totalBytes: boardBytes + mediaBytes,
+            users: result
+        });
     } catch (error) {
         console.error('Error loading storage stats:', error);
         res.status(500).json({ error: 'Failed to load storage stats' });
+    }
+});
+
+// Collect every blob ID referenced by any current board, any saved version, or the published API example.
+async function collectAllReferencedMediaIds() {
+    const refs = new Set();
+    const users = await storage.getUsers();
+    for (const user of users) {
+        const boards = await storage.getBoards(user.id);
+        for (const board of boards) {
+            const state = await storage.getBoardState(board.id);
+            for (const id of collectBoardMediaRefs(state)) refs.add(id);
+
+            const versions = await storage.getVersions(user.id, board.id);
+            for (let i = 0; i < versions.length; i++) {
+                const vState = await storage.getVersionState(user.id, board.id, i);
+                for (const id of collectBoardMediaRefs(vState)) refs.add(id);
+            }
+        }
+    }
+    const apiExample = await storage.getApiExample();
+    if (apiExample?.state) {
+        for (const id of collectBoardMediaRefs(apiExample.state)) refs.add(id);
+    }
+    return refs;
+}
+
+const DEFAULT_ORPHAN_GRACE_MS = 60 * 60 * 1000; // 1 hour — protect in-flight unsaved uploads
+
+// POST /api/admin/storage/cleanup — delete media blobs not referenced by any board, version, or API example
+app.post('/api/admin/storage/cleanup', isAdmin, async (req, res) => {
+    try {
+        const dryRun = req.query.dryRun === '1' || req.body?.dryRun === true;
+        const parsedAge = req.body?.minAgeMs ?? req.query.minAgeMs;
+        const minAgeMs = parsedAge !== undefined && parsedAge !== ''
+            ? Math.max(0, Number(parsedAge) || 0)
+            : DEFAULT_ORPHAN_GRACE_MS;
+
+        const cutoff = Date.now() - minAgeMs;
+        const referenced = await collectAllReferencedMediaIds();
+        const images = await storage.listImages(Infinity);
+
+        const orphans = images.filter(img => {
+            if (referenced.has(img.id)) return false;
+            if (img.mtime && img.mtime > cutoff) return false;
+            return true;
+        });
+
+        const orphanBytes = orphans.reduce((sum, img) => sum + (img.bytes || 0), 0);
+
+        if (dryRun) {
+            return res.json({
+                dryRun: true,
+                totalMedia: images.length,
+                referencedCount: referenced.size,
+                orphanCount: orphans.length,
+                orphanBytes,
+                minAgeMs
+            });
+        }
+
+        let deletedCount = 0;
+        let freedBytes = 0;
+        for (const img of orphans) {
+            try {
+                if (await storage.deleteImage(img.id)) {
+                    deletedCount++;
+                    freedBytes += img.bytes || 0;
+                }
+            } catch (err) {
+                console.warn(`Failed to delete orphan blob ${img.id}:`, err.message);
+            }
+        }
+        imageIndexCache = { at: 0, map: null };
+
+        res.json({
+            dryRun: false,
+            deletedCount,
+            freedBytes,
+            remainingMedia: images.length - deletedCount
+        });
+    } catch (error) {
+        console.error('Error cleaning up orphaned blobs:', error);
+        res.status(500).json({ error: 'Failed to clean up orphaned blobs' });
     }
 });
 

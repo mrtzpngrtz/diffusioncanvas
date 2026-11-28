@@ -54,9 +54,21 @@ cp .env.example .env     # add at least SESSION_SECRET and one provider key
 npm start                # http://localhost:3000
 ```
 
-Or with Docker — see the [Dockerfile](Dockerfile). Data lives in `./data`
-(boards, versions, images, users, usage). Redis is optional: set `REDIS_URL` to
-use it instead of files.
+Or with Docker — see the [Dockerfile](Dockerfile). Mount a persistent volume
+at `/app/data` (or set `DC_DATA_DIR`) so boards, version history, raw binary
+media blobs, users and usage survive container updates. Local disk storage is
+recommended over Redis so large media files do not consume RAM.
+
+If you previously ran with `REDIS_URL`, migrate everything to disk without
+touching Redis:
+
+```bash
+npm run migrate:redis-to-disk -- --dry-run   # preview what will be copied
+npm run migrate:redis-to-disk                # copy to /app/data (or DC_DATA_DIR)
+```
+
+Then unset `REDIS_URL`, restart the container, verify your boards and images,
+and remove the Redis service.
 
 Remaining configuration — API keys, model selection, per-model costs, users and
 credits — happens in the admin panel at `/admin`, not in env vars.
@@ -69,10 +81,11 @@ credits — happens in the admin panel at `/admin`, not in env vars.
 | `FRONTEND_URL` | Required when `NODE_ENV=production`. |
 | `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `BFL_API_KEY`, `OPENROUTER_API_KEY`, `REPLICATE_API_TOKEN` | Per provider, all optional. Also settable in the admin panel. |
 | `GOOGLE_CLIENT_ID` / `_SECRET` | OAuth. Facebook and LinkedIn equivalents optional. Local accounts work without any of them. |
-| `REDIS_URL` | Optional; falls back to file storage. |
+| `DC_DATA_DIR` | Optional directory for disk storage (default `./data`). |
+| `REDIS_URL` | Optional legacy Redis backend; unset to use disk storage (recommended). |
 | `COMFYUI_URL` | Local ComfyUI; also settable in the admin panel. Default `http://127.0.0.1:8188`. |
 | `DC_WORKFLOWS_DIR` | Extra directory of ComfyUI workflow manifests, read after `workflows/`. |
-| `DC_DESKTOP`, `DC_DATA_DIR` | Desktop build only. |
+| `DC_DESKTOP` | Desktop build only. |
 
 ## Temporary API mode
 

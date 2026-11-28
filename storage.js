@@ -6,7 +6,9 @@ import { createClient } from 'redis';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DATA_DIR      = path.join(__dirname, 'data');
+const DATA_DIR      = process.env.DC_DATA_DIR
+    ? path.resolve(process.env.DC_DATA_DIR)
+    : path.join(__dirname, 'data');
 const USERS_FILE    = path.join(DATA_DIR, 'users.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const BOARDS_FILE   = path.join(DATA_DIR, 'boards.json');  // metadata only — no state
@@ -16,6 +18,8 @@ const API_EXAMPLE_FILE = path.join(DATA_DIR, 'api-example.json');
 const MAX_USAGE_ENTRIES = 50000;
 
 const MAX_VERSIONS = 40;
+
+let tempWriteSeq = 0;
 
 // ── File helpers ─────────────────────────────────────────────────────────────
 
@@ -28,8 +32,20 @@ async function readJSON(file, fallback) {
     }
 }
 
+async function writeFileAtomic(file, content, encoding) {
+    const tmp = `${file}.${process.pid}.${++tempWriteSeq}.tmp`;
+    try {
+        if (encoding) await fs.writeFile(tmp, content, encoding);
+        else await fs.writeFile(tmp, content);
+        await fs.rename(tmp, file);
+    } catch (err) {
+        await fs.rm(tmp, { force: true }).catch(() => {});
+        throw err;
+    }
+}
+
 async function writeJSON(file, data) {
-    await fs.writeFile(file, JSON.stringify(data, null, 2));
+    await writeFileAtomic(file, JSON.stringify(data, null, 2), 'utf-8');
 }
 
 // An autosave every 30s would otherwise rotate real history out of the ring
@@ -40,9 +56,9 @@ function sameSnapshot(entry, snapshot) {
     catch { return false; }
 }
 
-const SAFE_BOARD_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const SAFE_IMAGE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-const ALLOWED_BLOB_MIMES = new Map([
+export const SAFE_BOARD_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+export const SAFE_IMAGE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+export const ALLOWED_BLOB_MIMES = new Map([
     ['image/png', 'png'],
     ['image/jpeg', 'jpg'],
     ['image/jpg', 'jpg'],
@@ -393,7 +409,7 @@ export const storage = {
     // Blob ids are content hashes, so a re-upload carries identical bytes.
     // Writing it again would only reset the file's mtime — and that mtime is
     // the one honest record of when the image was made.
-    async saveImage(id, dataUrl) {
+    async saveImage(id, dataUrl, { mtimeMs } = {}) {
         assertSafeImageId(id);
         const match = typeof dataUrl === 'string' && dataUrl.match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
         if (!match) throw new Error('Invalid media data URL');
@@ -406,7 +422,7 @@ export const storage = {
             if (await r.exists(`image:${id}`)) return;
             await r.set(`image:${id}`, `data:${mime};base64,${base64}`);
             // Redis keys carry no timestamp of their own — keep one alongside
-            await r.set(`image_ts:${id}`, String(Date.now()));
+            await r.set(`image_ts:${id}`, String(mtimeMs || Date.now()));
             return;
         }
         const dir = path.join(DATA_DIR, 'images');
@@ -417,8 +433,53 @@ export const storage = {
             await fs.access(file);
             return; // already stored — leave it, and its mtime, alone
         } catch {}
-        await fs.writeFile(file, Buffer.from(base64, 'base64'));
-        await fs.writeFile(path.join(dir, `${id}.mime`), mime, 'utf-8');
+        await writeFileAtomic(file, Buffer.from(base64, 'base64'));
+        await writeFileAtomic(path.join(dir, `${id}.mime`), mime, 'utf-8');
+        if (Number.isFinite(mtimeMs) && mtimeMs > 0) {
+            const stamp = new Date(mtimeMs);
+            await fs.utimes(file, stamp, stamp).catch(() => {});
+        }
+    },
+
+    async deleteImage(id) {
+        assertSafeImageId(id);
+        if (useRedis()) {
+            const r = await getRedis();
+            const removed = await r.del([`image:${id}`, `image_ts:${id}`]);
+            return removed > 0;
+        }
+        const dir = path.join(DATA_DIR, 'images');
+        let deleted = false;
+        try {
+            const files = await fs.readdir(dir);
+            for (const f of files) {
+                if (f.startsWith(id + '.')) {
+                    await fs.rm(path.join(dir, f), { force: true });
+                    deleted = true;
+                }
+            }
+        } catch {}
+        return deleted;
+    },
+
+    async deleteBoardData(userId, boardId) {
+        assertSafeBoardId(boardId);
+        if (useRedis()) {
+            const r = await getRedis();
+            const keys = [`state:${boardId}`];
+            if (userId) keys.push(`versions:${userId}:${boardId}`);
+            await r.del(keys);
+            return;
+        }
+        await fs.rm(stateFile(boardId), { force: true });
+        await fs.rm(versionsFile(boardId), { force: true });
+    },
+
+    getStorageInfo() {
+        return {
+            backend: useRedis() ? 'redis' : 'disk',
+            dataDir: DATA_DIR
+        };
     },
 
     async getImage(id) {

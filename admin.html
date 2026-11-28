@@ -1047,8 +1047,9 @@
         <div class="tab-panel" id="panel-storage">
             <div class="section">
                 <div class="section-header">
-                    <h2>Board Storage</h2>
-                    <span class="section-hint">Space used per user, largest boards first</span>
+                    <h2>Board &amp; Media Storage</h2>
+                    <span class="section-hint" id="storageMeta">Space used per user, largest boards first</span>
+                    <button id="cleanupOrphansBtn" onclick="cleanupOrphanBlobs()" class="btn btn-sm btn-danger">Clean up unreferenced blobs</button>
                     <button onclick="loadStorage()" class="btn btn-sm">&#8635; Refresh</button>
                 </div>
                 <div id="storageLoading" class="loading-overlay" style="display:flex;">Loading...</div>
@@ -1926,14 +1927,66 @@ board: ${img.board}` : ''}`;
         function fmtBytes(b) {
             if (b < 1024) return b + ' B';
             if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
-            return (b / 1048576).toFixed(2) + ' MB';
+            if (b < 1073741824) return (b / 1048576).toFixed(2) + ' MB';
+            return (b / 1073741824).toFixed(2) + ' GB';
+        }
+
+        async function cleanupOrphanBlobs() {
+            const btn = document.getElementById('cleanupOrphansBtn');
+            btn.disabled = true;
+            try {
+                const probeRes = await fetch('/api/admin/storage/cleanup?dryRun=1', {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+                if (!probeRes.ok) throw new Error('Probe failed');
+                const probe = await probeRes.json();
+
+                if (!probe.orphanCount) {
+                    showToast('No unreferenced blobs older than 1 hour found.');
+                    return;
+                }
+
+                const ok = confirm(
+                    `Delete ${probe.orphanCount} unreferenced media blob(s) (${fmtBytes(probe.orphanBytes)})?\n\n` +
+                    'Blobs referenced by any saved board, version history, or API example are preserved.'
+                );
+                if (!ok) return;
+
+                const res = await fetch('/api/admin/storage/cleanup', {
+                    method: 'POST',
+                    credentials: 'include'
+                });
+                if (!res.ok) throw new Error('Cleanup failed');
+                const result = await res.json();
+                showToast(`Deleted ${result.deletedCount} blob(s), freed ${fmtBytes(result.freedBytes)}`);
+                loadStorage();
+                TABS.images.loaded = false;
+            } catch (e) {
+                showToast(`Cleanup failed: ${e.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         function displayStorage(data) {
             const loadingEl = document.getElementById('storageLoading');
             const listEl = document.getElementById('storageList');
+            const metaEl = document.getElementById('storageMeta');
             loadingEl.style.display = 'none';
-            document.getElementById('totalStorage').textContent = fmtBytes(data.totalBytes);
+            document.getElementById('totalStorage').textContent = fmtBytes(data.totalBytes || 0);
+
+            if (metaEl) {
+                const backendLabel = data.backend === 'redis'
+                    ? 'Backend: Redis (RAM)'
+                    : `Backend: Disk (${data.dataDir || './data'})`;
+                const parts = [
+                    backendLabel,
+                    `Boards: ${fmtBytes(data.boardBytes || 0)}`,
+                    `Media: ${data.mediaCount || 0} file(s) (${fmtBytes(data.mediaBytes || 0)})`
+                ];
+                metaEl.textContent = parts.join(' · ');
+            }
 
             if (!data.users.length) {
                 listEl.innerHTML = '<div style="color:var(--text-secondary);font-size:13px;padding:16px 0;">No boards stored.</div>';
