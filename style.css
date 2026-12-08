@@ -5772,5 +5772,14 @@ body.dark-mode .comp-stage {
     margin-top: 2px;
 }
 
+.l3d-frames-toggle {
+    margin-top: 2px;
+}
+
+.l3d-layer-frame.frame-off {
+    opacity: 0.25;
+}
+
+
 
 

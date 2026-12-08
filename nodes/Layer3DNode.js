@@ -14,7 +14,7 @@ let layerSeq = 0;
 const newLayer = (partial) => ({
     id: `L3D${Date.now().toString(36)}${(layerSeq++).toString(36)}`,
     kind: 'file', sourceId: null, src: null, name: 'Layer',
-    zOffset: 0, x: 0, y: 0, scale: 1, opacity: 1, visible: true,
+    zOffset: 0, x: 0, y: 0, scale: 1, opacity: 1, visible: true, showFrame: true,
     ...partial
 });
 
@@ -194,6 +194,8 @@ export class Layer3DNode extends NodeBase {
                 entry.group.scale.set(layer.scale ?? 1, layer.scale ?? 1, 1);
                 entry.planeMesh.material.opacity = layer.opacity ?? 1;
                 if (entry.frameMesh) {
+                    const show = node.data.frameMode !== 'off' && layer.showFrame !== false;
+                    entry.frameMesh.visible = show;
                     const isSel = !hideSelection && layer.id === node.data.selectedLayer;
                     entry.frameMesh.material.color.setHex(isSel ? 0xff4500 : borderColor);
                     entry.frameMesh.material.opacity = isSel ? 1 : 0.88 * (layer.opacity ?? 1);
@@ -556,12 +558,13 @@ export class Layer3DNode extends NodeBase {
             analyzed.forEach(({ layer, src, info }, idx) => {
                 let entry = meshMap.get(layer.id);
                 if (!info) { if (entry) entry.group.visible = false; return; }
-                const useTight = frameMode === 'tight' && info.bounds.isTight;
-                const frameKey = `${frameMode}:${useTight ? 'T' : 'F'}:${W.toFixed(3)}:${info.bounds.x0.toFixed(3)}:${info.bounds.y0.toFixed(3)}:${info.bounds.x1.toFixed(3)}:${info.bounds.y1.toFixed(3)}`;
+                const effectiveFrameMode = (frameMode !== 'off' && layer.showFrame !== false) ? frameMode : 'off';
+                const useTight = effectiveFrameMode === 'tight' && info.bounds.isTight;
+                const frameKey = `${effectiveFrameMode}:${useTight ? 'T' : 'F'}:${W.toFixed(3)}:${info.bounds.x0.toFixed(3)}:${info.bounds.y0.toFixed(3)}:${info.bounds.x1.toFixed(3)}:${info.bounds.y1.toFixed(3)}`;
 
                 if (!entry || entry.src !== src || entry.frameKey !== frameKey) {
                     if (entry) disposeMeshEntry(entry);
-                    entry = createLayerMesh(layer, src, info, W, H, frameMode, useTight, borderColor, frameKey);
+                    entry = createLayerMesh(layer, src, info, W, H, effectiveFrameMode, useTight, borderColor, frameKey);
                     meshMap.set(layer.id, entry);
                 }
 
@@ -572,6 +575,7 @@ export class Layer3DNode extends NodeBase {
                 entry.planeMesh.material.opacity = layer.opacity ?? 1;
                 if (entry.frameMesh) {
                     const isSel = layer.id === node.data.selectedLayer;
+                    entry.frameMesh.visible = effectiveFrameMode !== 'off';
                     entry.frameMesh.material.color.setHex(isSel ? 0xff4500 : borderColor);
                     entry.frameMesh.material.opacity = isSel ? 1 : 0.88 * (layer.opacity ?? 1);
                 }
@@ -605,10 +609,12 @@ export class Layer3DNode extends NodeBase {
             [...node.data.layers].reverse().forEach(l => {
                 const row = document.createElement('div');
                 row.className = 'comp-layer' + (l.id === node.data.selectedLayer ? ' selected' : '') + (l.visible === false ? ' hidden' : '');
+                const frameOn = node.data.frameMode !== 'off' && l.showFrame !== false;
                 row.innerHTML = `
-                    <button class="icon-btn comp-layer-vis" title="Show / hide"><svg class="icon"><use href="#${l.visible === false ? 'i-x' : 'i-image'}"/></svg></button>
+                    <button class="icon-btn comp-layer-vis" title="Show / hide layer"><svg class="icon"><use href="#${l.visible === false ? 'i-x' : 'i-image'}"/></svg></button>
                     <span class="comp-layer-name">${l.name}</span>
                     <span class="comp-layer-kind">${l.kind === 'node' ? 'input' : 'file'}</span>
+                    <button class="icon-btn l3d-layer-frame${frameOn ? '' : ' frame-off'}" title="${frameOn ? 'Hide white frame on this layer' : 'Show white frame on this layer'}"><svg class="icon"><use href="#i-frame"/></svg></button>
                     <button class="icon-btn comp-layer-up" title="Bring closer (front)"><svg class="icon"><use href="#i-chevron-down"/></svg></button>
                     <button class="icon-btn comp-layer-del" title="Remove layer"${l.kind === 'node' ? ' style="visibility:hidden"' : ''}><svg class="icon"><use href="#i-trash"/></svg></button>
                 `;
@@ -619,6 +625,18 @@ export class Layer3DNode extends NodeBase {
                 });
                 row.querySelector('.comp-layer-vis').addEventListener('click', (e) => {
                     e.stopPropagation(); l.visible = l.visible === false; renderList(); updateSceneMeshes();
+                });
+                row.querySelector('.l3d-layer-frame').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (node.data.frameMode === 'off') {
+                        node.data.frameMode = lastFrameMode;
+                        node.data.layers.forEach(x => { x.showFrame = false; });
+                        l.showFrame = true;
+                        syncFrameUI();
+                    } else {
+                        l.showFrame = l.showFrame === false;
+                    }
+                    renderList(); updateSceneMeshes();
                 });
                 row.querySelector('.comp-layer-up').addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -677,13 +695,32 @@ export class Layer3DNode extends NodeBase {
             }
         });
 
+        let lastFrameMode = 'tight';
+        const framesChk = nodeEl.querySelector('.l3d-frames-check');
+        const syncFrameUI = () => {
+            const mode = node.data.frameMode || 'tight';
+            if (mode !== 'off') lastFrameMode = mode;
+            frameBtn.textContent = FRAME_LABELS[mode];
+            frameBtn.classList.toggle('active', mode === 'off');
+            if (framesChk) framesChk.checked = mode !== 'off';
+        };
+
         frameBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             const idx = (FRAME_CYCLE.indexOf(node.data.frameMode || 'tight') + 1) % FRAME_CYCLE.length;
             node.data.frameMode = FRAME_CYCLE[idx];
-            frameBtn.textContent = FRAME_LABELS[node.data.frameMode];
+            syncFrameUI();
+            renderList();
             updateSceneMeshes();
         });
+
+        framesChk?.addEventListener('change', (e) => {
+            node.data.frameMode = e.target.checked ? lastFrameMode : 'off';
+            syncFrameUI();
+            renderList();
+            updateSceneMeshes();
+        });
+        nodeEl.querySelector('.l3d-frames-toggle')?.addEventListener('pointerdown', (e) => e.stopPropagation());
 
         bgBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -898,7 +935,7 @@ export class Layer3DNode extends NodeBase {
             fovIn.value = node.data.fov ?? 34;
             nodeEl.querySelector('.l3d-fov-val').textContent = `${fovIn.value}°`;
             if (!FRAME_CYCLE.includes(node.data.frameMode)) node.data.frameMode = 'tight';
-            frameBtn.textContent = FRAME_LABELS[node.data.frameMode];
+            syncFrameUI();
             stageEl.style.background = node.data.bgColor || '#1a1e24';
             if (renderer) renderer.setClearColor(node.data.bgColor || '#1a1e24', 1);
             swayBtn.classList.toggle('active', !!node.data.sway);
@@ -974,6 +1011,10 @@ export class Layer3DNode extends NodeBase {
                         <input class="comp-slider l3d-fov" type="range" min="14" max="65" value="34">
                         <span class="comp-ctrl-val l3d-fov-val">34°</span>
                     </div>
+                    <label class="format-option l3d-frames-toggle" title="Toggle white rounded frames on all layers">
+                        <input type="checkbox" class="l3d-frames-check" checked>
+                        <span>Show white frames</span>
+                    </label>
                 </div>
                 <div class="comp-layers l3d-layers"></div>
                 <div class="comp-controls l3d-layer-controls disabled">
