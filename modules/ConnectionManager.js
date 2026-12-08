@@ -177,8 +177,8 @@ export class ConnectionManager {
     }
 
     updateNodeConnections(sourceNode, targetNode) {
-        const acceptsInputs = ['prompt', 'nanobanana3', 'action', 'video', 'format', 'imageto3d', 'comp', 'outpaint', 'chat', 'compare'].includes(targetNode.type);
-        const isImageSource = ['image', 'result', 'draw', 'threed', 'comp'].includes(sourceNode.type);
+        const acceptsInputs = ['prompt', 'nanobanana3', 'action', 'video', 'format', 'imageto3d', 'comp', 'layer3d', 'outpaint', 'chat', 'compare'].includes(targetNode.type);
+        const isImageSource = ['image', 'result', 'draw', 'threed', 'comp', 'layer3d'].includes(sourceNode.type);
 
         // Update prompt/action/video node with connected images (from image, result, draw or 3D node)
         if (acceptsInputs && isImageSource) {
@@ -350,8 +350,8 @@ export class ConnectionManager {
                 const toNode = this.nodeManager.nodes.find(n => n.id === conn.to);
                 
                 // Cleanup connection data
-                if (toNode && ['prompt', 'nanobanana3', 'action', 'video', 'format', 'imageto3d', 'comp', 'outpaint', 'chat', 'compare'].includes(toNode.type) && fromNode) {
-                    if (['image', 'result', 'draw', 'threed', 'comp'].includes(fromNode.type) && toNode.data.connectedImages) {
+                if (toNode && ['prompt', 'nanobanana3', 'action', 'video', 'format', 'imageto3d', 'comp', 'layer3d', 'outpaint', 'chat', 'compare'].includes(toNode.type) && fromNode) {
+                    if (['image', 'result', 'draw', 'threed', 'comp', 'layer3d'].includes(fromNode.type) && toNode.data.connectedImages) {
                         toNode.data.connectedImages = toNode.data.connectedImages.filter(node => node.id !== fromNode.id);
                         if (toNode.updateModeLabel) toNode.updateModeLabel();
                     }

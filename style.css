@@ -5578,3 +5578,199 @@ body.dark-mode .comp-stage {
     letter-spacing: 0.08em;
 }
 
+.nb3-stack-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+}
+
+/* ============ 3D LAYERS NODE ============ */
+
+.layer3d-node {
+    min-width: 340px;
+}
+
+.l3d-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    min-height: 240px;
+    background: #1a1e24;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.l3d-stage.drag-over {
+    outline: 2px dashed var(--accent);
+    outline-offset: -4px;
+}
+
+.l3d-viewport,
+.l3d-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.l3d-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 20px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: rgba(240, 242, 245, 0.55);
+    pointer-events: none;
+}
+
+.l3d-hud {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    pointer-events: none;
+}
+
+.l3d-pill {
+    pointer-events: auto;
+    padding: 3px 7px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(18, 21, 27, 0.78);
+    color: rgba(240, 242, 245, 0.85);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+    border-radius: 3px;
+    backdrop-filter: blur(6px);
+}
+
+.l3d-pill:hover {
+    border-color: rgba(255, 255, 255, 0.45);
+    color: #fff;
+}
+
+.l3d-pill.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+}
+
+.l3d-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.l3d-global {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 6px 0;
+    border-top: 1px solid var(--border-light);
+    border-bottom: 1px solid var(--border-light);
+}
+
+.layer3d-node .l3d-layers {
+    margin-top: 6px;
+    max-height: 120px;
+    overflow-y: auto;
+}
+
+.l3d-gif-box {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-light);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.l3d-gif-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--text-muted);
+}
+
+.l3d-gif-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 5px;
+    align-items: center;
+}
+
+.l3d-gif-params {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 4px;
+}
+
+.l3d-kf-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 4px;
+    align-items: center;
+}
+
+.l3d-kf-btn {
+    padding: 4px 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    cursor: pointer;
+    border-radius: 3px;
+}
+
+.l3d-kf-btn:hover {
+    border-color: var(--text);
+}
+
+.l3d-kf-btn.set {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.l3d-preview-btn {
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    cursor: pointer;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+.l3d-preview-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+}
+
+.l3d-export-gif-btn {
+    width: 100%;
+    margin-top: 2px;
+}
+
+
+

@@ -51,7 +51,7 @@ export class NanoBanana3Node extends NodeBase {
                 nb3Background: 'transparent',
                 nb3Layers: 4,
                 nb3Thinking: 'medium',
-                nb3WireComp: true,
+                nb3StackTarget: 'layer3d',
                 prompt: '',
                 promptEdited: false,
                 aspectRatio: 'original',
@@ -79,7 +79,7 @@ export class NanoBanana3Node extends NodeBase {
         const bgSel        = nodeEl.querySelector('.nb3-bg-select');
         const layersSel    = nodeEl.querySelector('.nb3-layers-select');
         const wireCompWrap = nodeEl.querySelector('.nb3-wire-comp');
-        const wireCompChk  = nodeEl.querySelector('.nb3-wire-comp-check');
+        const stackSel     = nodeEl.querySelector('.nb3-stack-select');
 
         const updateCounter = (text) => {
             const words = text.trim() === '' ? 0 : text.trim().split(/\s+/).length;
@@ -209,7 +209,7 @@ export class NanoBanana3Node extends NodeBase {
             node.data.nb3Layers = parseInt(e.target.value, 10) || 4;
             syncModeUI({ resetDecomposePrompt: !node.data.promptEdited });
         });
-        wireCompChk.addEventListener('change', (e) => { node.data.nb3WireComp = e.target.checked; });
+        stackSel.addEventListener('change', (e) => { node.data.nb3StackTarget = e.target.value; });
         wireCompWrap.addEventListener('pointerdown', (e) => e.stopPropagation());
         nodeEl.querySelector('.prompt-clone-btn').addEventListener('click', (e) => { e.stopPropagation(); callbacks.cloneNode(node.id); });
 
@@ -227,7 +227,10 @@ export class NanoBanana3Node extends NodeBase {
             thinkingSel.value = node.data.nb3Thinking || 'medium';
             bgSel.value = node.data.nb3Background || 'transparent';
             layersSel.value = String(node.data.nb3Layers || 4);
-            wireCompChk.checked = node.data.nb3WireComp !== false;
+            if (!['layer3d', 'comp', 'none'].includes(node.data.nb3StackTarget)) {
+                node.data.nb3StackTarget = node.data.nb3WireComp === false ? 'none' : 'layer3d';
+            }
+            stackSel.value = node.data.nb3StackTarget;
             syncModeUI();
         };
 
@@ -297,10 +300,14 @@ export class NanoBanana3Node extends NodeBase {
                         <option value="5">5 layers</option><option value="6">6 layers</option>
                     </select>
                 </div>
-                <label class="format-option nb3-wire-comp" style="display:none">
-                    <input type="checkbox" class="nb3-wire-comp-check" checked>
-                    <span>Stack layers in Composite node</span>
-                </label>
+                <div class="prompt-row-2col nb3-wire-comp" style="display:none">
+                    <span class="nb3-stack-label">Stack layers</span>
+                    <select class="output-format-select nb3-stack-select" title="Automatically wire decomposed layers into a node">
+                        <option value="layer3d" selected>3D Layers</option>
+                        <option value="comp">Composite</option>
+                        <option value="none">Result nodes only</option>
+                    </select>
+                </div>
             </div>
             ${this.createConnectionPoints(nodeId, true, true)}
             <div class="node-actions">

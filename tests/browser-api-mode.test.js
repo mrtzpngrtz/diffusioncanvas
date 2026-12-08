@@ -211,6 +211,13 @@ test('real Chromium browser: API entry, canvas, transient preferences, download,
         }
         assert.equal(await cdp.evaluate('document.querySelectorAll(".result-node").length'), 2);
         assert.equal(await cdp.evaluate('getComputedStyle([...document.querySelectorAll(".result-node")].at(-1).querySelector(".download-svg-btn")).display !== "none"'), true);
+        // 3D Layers node: create, verify controls, cycle frames, adjust spread, and switch GIF animation preset
+        await cdp.evaluate('document.getElementById("addLayer3DNode").click()');
+        assert.equal(await cdp.evaluate('document.querySelectorAll(".layer3d-node").length'), 1);
+        await cdp.evaluate('const l3 = document.querySelector(".layer3d-node"); l3.querySelector(".l3d-frame-btn").click(); const sp = l3.querySelector(".l3d-spread"); sp.value = "160"; sp.dispatchEvent(new Event("input", { bubbles: true })); const an = l3.querySelector(".l3d-anim-select"); an.value = "ab"; an.dispatchEvent(new Event("change", { bubbles: true }));');
+        assert.equal(await cdp.evaluate('document.querySelector(".layer3d-node .l3d-frame-btn").textContent'), 'Frames: Full');
+        assert.equal(await cdp.evaluate('document.querySelector(".layer3d-node .l3d-spread-val").textContent'), '160%');
+        assert.equal(await cdp.evaluate('getComputedStyle(document.querySelector(".layer3d-node .l3d-kf-row")).display !== "none"'), true);
         assert.equal(await cdp.evaluate('JSON.stringify(Object.entries(localStorage))'), preferences);
         assert.equal(await cdp.evaluate('sessionStorage.getItem("diffusionCanvas_sessionBoardId")'), null);
         const downloads = path.join(temp, 'downloads');

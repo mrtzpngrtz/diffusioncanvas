@@ -20,6 +20,7 @@ import { OutpaintNode } from '../nodes/OutpaintNode.js';
 import { ChatNode, CHAT_MODELS } from '../nodes/ChatNode.js';
 import { CompareNode } from '../nodes/CompareNode.js';
 import { NanoBanana3Node } from '../nodes/NanoBanana3Node.js';
+import { Layer3DNode } from '../nodes/Layer3DNode.js';
 
 export class NodeManager {
     constructor(canvasManager, connectionManager, uiManager, apiManager) {
@@ -112,6 +113,9 @@ export class NodeManager {
                 break;
             case 'comp':
                 node = new CompNode().create(nodeId, x, y, callbacks);
+                break;
+            case 'layer3d':
+                node = new Layer3DNode().create(nodeId, x, y, callbacks);
                 break;
             case 'outpaint':
                 node = new OutpaintNode().create(nodeId, x, y, callbacks);
@@ -229,7 +233,7 @@ export class NodeManager {
                     if (node.restoreViewer && node.data.modelData && node.data.modelType) {
                         node.restoreViewer().catch(console.error);
                     }
-                } else if (['video', 'format', 'imageto3d', 'comp', 'outpaint', 'chat', 'compare', 'nanobanana3'].includes(type)) {
+                } else if (['video', 'format', 'imageto3d', 'comp', 'layer3d', 'outpaint', 'chat', 'compare', 'nanobanana3'].includes(type)) {
                     node.syncSettingsUI?.();
                     this.updateGenerateButton(node);
                 } else if (type === 'result') {
@@ -258,6 +262,7 @@ export class NodeManager {
         if (nodeIndex === -1) return;
 
         const nodeToRemove = this.nodes[nodeIndex];
+        if (nodeToRemove.data?._cleanup3d) nodeToRemove.data._cleanup3d();
         
         // Clean up references in other nodes
         this.nodes.forEach(otherNode => {
@@ -751,20 +756,31 @@ export class NodeManager {
                     svg: idx === 0 ? result.svg : null,
                     prompt: `Layer ${idx + 1}/${outImages.length} — ${result.prompt || ''}`.trim()
                 }, 0, idx * 240));
-                if (node.data.nb3Mode === 'decompose' && node.data.nb3WireComp !== false) {
-                    const compX = node.position.x + node.element.offsetWidth + 500;
-                    const compY = node.position.y;
-                    const compNode = this.createNode('comp', compX, compY);
-                    if (compNode) {
-                        for (const ln of layerNodes) {
-                            this.connectionManager.createConnection(ln.id, compNode.id, 'output', 'input');
+                const stackTarget = node.data.nb3StackTarget ?? (node.data.nb3WireComp === false ? 'none' : 'layer3d');
+                if (node.data.nb3Mode === 'decompose' && stackTarget !== 'none') {
+                    const targetX = node.position.x + node.element.offsetWidth + 500;
+                    const targetY = node.position.y;
+                    if (stackTarget === 'layer3d') {
+                        const l3dNode = this.createNode('layer3d', targetX, targetY);
+                        if (l3dNode) {
+                            for (const ln of layerNodes) {
+                                this.connectionManager.createConnection(ln.id, l3dNode.id, 'output', 'input');
+                            }
+                            l3dNode.refresh?.();
                         }
-                        for (const layer of compNode.data.layers || []) {
-                            layer.scale = 1;
-                            layer.x = 0.5;
-                            layer.y = 0.5;
+                    } else if (stackTarget === 'comp') {
+                        const compNode = this.createNode('comp', targetX, targetY);
+                        if (compNode) {
+                            for (const ln of layerNodes) {
+                                this.connectionManager.createConnection(ln.id, compNode.id, 'output', 'input');
+                            }
+                            for (const layer of compNode.data.layers || []) {
+                                layer.scale = 1;
+                                layer.x = 0.5;
+                                layer.y = 0.5;
+                            }
+                            compNode.syncSettingsUI?.();
                         }
-                        compNode.syncSettingsUI?.();
                     }
                 }
                 this.uiManager.updateStatus(`Decomposed into ${outImages.length} layers!`, '#27ae60');
@@ -1285,12 +1301,22 @@ export class NodeManager {
                     nb3Background: originalNode.data.nb3Background,
                     nb3Layers: originalNode.data.nb3Layers,
                     nb3Thinking: originalNode.data.nb3Thinking,
-                    nb3WireComp: originalNode.data.nb3WireComp,
+                    nb3StackTarget: originalNode.data.nb3StackTarget,
                     prompt: originalNode.data.prompt,
                     promptEdited: originalNode.data.promptEdited,
                     aspectRatio: originalNode.data.aspectRatio,
                     resolution: originalNode.data.resolution,
                     outputFormat: originalNode.data.outputFormat
+                });
+                break;
+            case 'layer3d':
+                newNode = this.createNode('layer3d', newPosition.x, newPosition.y, {
+                    spread: originalNode.data.spread,
+                    fov: originalNode.data.fov,
+                    frameMode: originalNode.data.frameMode,
+                    bgColor: originalNode.data.bgColor,
+                    sway: originalNode.data.sway,
+                    layers: (originalNode.data.layers || []).filter(l => l.kind === 'file').map(l => ({ ...l }))
                 });
                 break;
             case 'action':

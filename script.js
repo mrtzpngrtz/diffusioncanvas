@@ -191,6 +191,7 @@ class App {
         document.getElementById('addFormatNode').addEventListener('click', () => { if (canEdit()) this.addNode('format'); });
         document.getElementById('addImageTo3DNode').addEventListener('click', () => { if (canEdit()) this.addNode('imageto3d'); });
         document.getElementById('addCompNode').addEventListener('click', () => { if (canEdit()) this.addNode('comp'); });
+        document.getElementById('addLayer3DNode').addEventListener('click', () => { if (canEdit()) this.addNode('layer3d'); });
         document.getElementById('addOutpaintNode').addEventListener('click', () => { if (canEdit()) this.addNode('outpaint'); });
         document.getElementById('addChatNode').addEventListener('click', () => { if (canEdit()) this.addNode('chat'); });
         document.getElementById('addCompareNode').addEventListener('click', () => { if (canEdit()) this.addNode('compare'); });
@@ -346,6 +347,7 @@ class App {
                     case 'addFormat': newNode = this.nodeManager.createNode('format', canvasX, canvasY); break;
                     case 'addImageTo3D': newNode = this.nodeManager.createNode('imageto3d', canvasX, canvasY); break;
                     case 'addComp': newNode = this.nodeManager.createNode('comp', canvasX, canvasY); break;
+                    case 'addLayer3D': newNode = this.nodeManager.createNode('layer3d', canvasX, canvasY); break;
                     case 'addOutpaint': newNode = this.nodeManager.createNode('outpaint', canvasX, canvasY); break;
                     case 'addChat': newNode = this.nodeManager.createNode('chat', canvasX, canvasY); break;
                     case 'addCompare': newNode = this.nodeManager.createNode('compare', canvasX, canvasY); break;
@@ -447,8 +449,8 @@ class App {
         // Images and videos share the blob store (/api/images is mime-agnostic)
         const pending = [];
         for (const n of this.nodeManager.nodes) {
-            // (composites re-render from their sources on load — no need to store the output)
-            if (n.type !== 'comp' && n.type !== 'outpaint' && n.data.imageData && !n.data.imageRef) pending.push({ node: n, dataKey: 'imageData', refKey: 'imageRef' });
+            // (composites & 3D layer stacks re-render from their sources on load — no need to store the output)
+            if (n.type !== 'comp' && n.type !== 'layer3d' && n.type !== 'outpaint' && n.data.imageData && !n.data.imageRef) pending.push({ node: n, dataKey: 'imageData', refKey: 'imageRef' });
             if (n.data.videoData && !n.data.videoRef) pending.push({ node: n, dataKey: 'videoData', refKey: 'videoRef' });
             if (n.type === 'threed' && n.data.modelData && !n.data.modelRef) pending.push({ node: n, dataKey: 'modelData', refKey: 'modelRef' });
         }
@@ -730,10 +732,21 @@ class App {
                     fromChatId: node.data.fromChatId || null,
                     split: node.type === 'compare' ? node.data.split : null,
                     swap: node.type === 'compare' ? !!node.data.swap : null,
-                    // Composite layers: file layers keep their PNG inline, input layers only the source id
-                    layers: node.type === 'comp' && node.data.layers
+                    // Composite / 3D Layers: file layers keep their PNG inline, input layers only the source id
+                    layers: (node.type === 'comp' || node.type === 'layer3d') && node.data.layers
                         ? node.data.layers.map(l => ({ ...l, src: l.kind === 'file' ? l.src : null }))
                         : null,
+                    spread: node.type === 'layer3d' ? node.data.spread : null,
+                    frameMode: node.type === 'layer3d' ? node.data.frameMode : (node.data.frameMode || null),
+                    sway: node.type === 'layer3d' ? !!node.data.sway : null,
+                    animPreset: node.type === 'layer3d' ? node.data.animPreset : null,
+                    animDuration: node.type === 'layer3d' ? node.data.animDuration : null,
+                    animFps: node.type === 'layer3d' ? node.data.animFps : null,
+                    animWidth: node.type === 'layer3d' ? node.data.animWidth : null,
+                    animLoop: node.type === 'layer3d' ? node.data.animLoop : null,
+                    keyframeA: node.type === 'layer3d' ? node.data.keyframeA : null,
+                    keyframeB: node.type === 'layer3d' ? node.data.keyframeB : null,
+                    nb3StackTarget: node.type === 'nanobanana3' ? node.data.nb3StackTarget : null,
                     overlayText: node.data.overlayText || null,
                     maskData: node.data.maskData || null,
                     starred: node.data.starred || false,
@@ -1204,7 +1217,7 @@ Object.assign(App.prototype, {
         try {
             await this._uploadPendingImages((cls, text) => this.uiManager.updateStatus(text));
             const missingMedia = this.nodeManager.nodes.some(node =>
-                (node.type !== 'comp' && node.type !== 'outpaint' && node.data.imageData && !node.data.imageRef) ||
+                (node.type !== 'comp' && node.type !== 'layer3d' && node.type !== 'outpaint' && node.data.imageData && !node.data.imageRef) ||
                 (node.data.videoData && !node.data.videoRef) ||
                 (node.type === 'threed' && node.data.modelData && !node.data.modelRef));
             if (missingMedia) throw new Error('Media upload failed. Please retry saving the board.');
