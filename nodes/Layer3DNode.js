@@ -10,6 +10,23 @@ const BG_LABELS = ['Charcoal', 'Black', 'Slate', 'Light'];
 const FRAME_CYCLE = ['tight', 'full', 'off'];
 const FRAME_LABELS = { tight: 'Frames: Tight', full: 'Frames: Full', off: 'Frames: Off' };
 
+// Single offscreen WebGLRenderer shared by ALL 3D Layers nodes on the canvas so
+// having 6, 10, or 30+ nodes still consumes only ONE WebGL context total.
+let sharedRenderer = null;
+let sharedW = 0, sharedH = 0, sharedDpr = 0;
+function getSharedRenderer(THREE) {
+    if (!sharedRenderer) {
+        sharedRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+        sharedRenderer.outputColorSpace = THREE.SRGBColorSpace;
+        sharedW = 0; sharedH = 0; sharedDpr = 0;
+        sharedRenderer.domElement.addEventListener('webglcontextlost', (e) => {
+            e.preventDefault();
+            sharedRenderer = null;
+        }, { once: true });
+    }
+    return sharedRenderer;
+}
+
 let layerSeq = 0;
 const newLayer = (partial) => ({
     id: `L3D${Date.now().toString(36)}${(layerSeq++).toString(36)}`,
@@ -175,9 +192,11 @@ export class Layer3DNode extends NodeBase {
         const meshMap    = new Map();
 
         let THREE = null, renderer = null, scene = null, camera = null, controls = null;
+        let displayCanvas = null, displayCtx = null;
         let rootGroup = null, raycaster = null, animId = null, resizeObs = null;
         let disposed = false, swayStart = performance.now(), swayBasePos = null;
         let previewPlaying = false, previewStart = 0, previewSaved = null, exportingGif = false;
+        let dragging = false, lastActive = 0, rafRunning = false;
         let sceneAspect = 16 / 9;
 
         const syncLayerTransforms = (spreadPct = node.data.spread ?? 100, hideSelection = false) => {
@@ -203,8 +222,25 @@ export class Layer3DNode extends NodeBase {
             });
         };
 
-        const renderSortedFrame = () => {
-            if (!renderer || !scene || !camera || !THREE || disposed) return;
+        const renderSortedFrame = ({ targetCtx = null, targetW = null, targetH = null, dpr = null } = {}) => {
+            if (!THREE || !scene || !camera || disposed) return;
+            const r = getSharedRenderer(THREE);
+            renderer = r;
+            const cssW = Math.max(200, Math.round(targetW || viewportEl.clientWidth || 452));
+            const cssH = Math.max(160, Math.round(targetH || viewportEl.clientHeight || 282));
+            const ratio = dpr ?? Math.min(window.devicePixelRatio || 1, 2);
+
+            if (sharedW !== cssW || sharedH !== cssH || sharedDpr !== ratio) {
+                r.setPixelRatio(ratio);
+                r.setSize(cssW, cssH, false);
+                sharedW = cssW; sharedH = cssH; sharedDpr = ratio;
+            }
+            if (Math.abs(camera.aspect - cssW / cssH) > 0.001) {
+                camera.aspect = cssW / cssH;
+                camera.updateProjectionMatrix();
+            }
+            r.setClearColor(node.data.bgColor || '#1a1e24', 1);
+
             const tmpDir = new THREE.Vector3();
             const tmpPos = new THREE.Vector3();
             camera.getWorldDirection(tmpDir);
@@ -219,7 +255,61 @@ export class Layer3DNode extends NodeBase {
                 entry.planeMesh.renderOrder = idx * 2;
                 if (entry.frameMesh) entry.frameMesh.renderOrder = idx * 2 + 1;
             });
-            renderer.render(scene, camera);
+            r.render(scene, camera);
+
+            if (targetCtx) {
+                targetCtx.drawImage(r.domElement, 0, 0, cssW, cssH);
+            } else if (displayCanvas && displayCtx) {
+                const pw = Math.round(cssW * ratio);
+                const ph = Math.round(cssH * ratio);
+                if (displayCanvas.width !== pw || displayCanvas.height !== ph) {
+                    displayCanvas.width = pw;
+                    displayCanvas.height = ph;
+                }
+                displayCtx.drawImage(r.domElement, 0, 0, pw, ph);
+            }
+        };
+
+        const tick = () => {
+            if (disposed || exportingGif) { rafRunning = false; animId = null; return; }
+            if (previewPlaying) {
+                const durMs = Math.max(1000, (node.data.animDuration || 3) * 1000);
+                const u = ((performance.now() - previewStart) % durMs) / durMs;
+                applyAnimPose(u, node.data.animPreset || 'explode', {
+                    baseCam: previewSaved,
+                    hideSelection: true
+                });
+            } else if (node.data.sway && swayBasePos && camera && controls) {
+                const t = (performance.now() - swayStart) * 0.0011;
+                const angle = Math.sin(t) * 0.34;
+                const elev = Math.sin(t * 0.65) * 0.16;
+                const cos = Math.cos(angle), sin = Math.sin(angle);
+                camera.position.set(
+                    swayBasePos.x * cos - swayBasePos.z * sin,
+                    swayBasePos.y + elev,
+                    swayBasePos.x * sin + swayBasePos.z * cos
+                );
+                camera.lookAt(controls.target);
+            } else if (controls) {
+                controls.update();
+            }
+            renderSortedFrame();
+            const keepGoing = previewPlaying || node.data.sway || dragging || (performance.now() - lastActive < 600);
+            if (keepGoing) {
+                animId = requestAnimationFrame(tick);
+            } else {
+                rafRunning = false;
+                animId = null;
+            }
+        };
+
+        const scheduleRender = () => {
+            if (disposed || !scene || !camera) return;
+            lastActive = performance.now();
+            if (!rafRunning) {
+                rafRunning = true;
+                animId = requestAnimationFrame(tick);
+            }
         };
 
         const computeFitDist = (fovDeg, spreadPct) => {
@@ -322,12 +412,12 @@ export class Layer3DNode extends NodeBase {
         };
 
         const capture = () => {
-            if (!renderer || !scene || !camera || disposed) return;
-            renderer.render(scene, camera);
+            if (!scene || !camera || !displayCanvas || disposed) return;
+            renderSortedFrame();
             try {
-                node.data.imageData = renderer.domElement.toDataURL('image/png');
-                node.data.originalWidth = renderer.domElement.width;
-                node.data.originalHeight = renderer.domElement.height;
+                node.data.imageData = displayCanvas.toDataURL('image/png');
+                node.data.originalWidth = displayCanvas.width;
+                node.data.originalHeight = displayCanvas.height;
             } catch {}
         };
 
@@ -349,37 +439,35 @@ export class Layer3DNode extends NodeBase {
         };
 
         const initThree = async () => {
-            if (renderer || disposed) return;
+            if (scene || disposed) return;
             try {
                 THREE = await import('three');
                 const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
                 if (disposed) return;
 
+                renderer = getSharedRenderer(THREE);
                 const W = Math.max(260, viewportEl.clientWidth || 452);
-                const H = Math.max(200, viewportEl.clientHeight || 298);
+                const H = Math.max(200, viewportEl.clientHeight || 282);
 
-                renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
-                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-                renderer.setSize(W, H);
-                renderer.outputColorSpace = THREE.SRGBColorSpace;
-                renderer.setClearColor(node.data.bgColor || '#1a1e24', 1);
+                displayCanvas = document.createElement('canvas');
+                displayCanvas.className = 'l3d-canvas';
+                displayCtx = displayCanvas.getContext('2d');
                 viewportEl.innerHTML = '';
-                viewportEl.appendChild(renderer.domElement);
-                renderer.domElement.className = 'l3d-canvas';
+                viewportEl.appendChild(displayCanvas);
 
                 scene = new THREE.Scene();
                 rootGroup = new THREE.Group();
                 scene.add(rootGroup);
 
                 camera = new THREE.PerspectiveCamera(node.data.fov || 34, W / H, 0.05, 200);
-                controls = new OrbitControls(camera, renderer.domElement);
+                controls = new OrbitControls(camera, displayCanvas);
                 controls.enableDamping = true;
                 controls.dampingFactor = 0.07;
                 raycaster = new THREE.Raycaster();
 
                 let downPos = null;
-                renderer.domElement.addEventListener('wheel', (e) => e.stopPropagation(), { passive: false });
-                renderer.domElement.addEventListener('pointerdown', (e) => {
+                displayCanvas.addEventListener('wheel', (e) => { e.stopPropagation(); scheduleRender(); }, { passive: false });
+                displayCanvas.addEventListener('pointerdown', (e) => {
                     e.stopPropagation();
                     downPos = { x: e.clientX, y: e.clientY };
                     if (node.data.sway) {
@@ -387,13 +475,14 @@ export class Layer3DNode extends NodeBase {
                         swayBtn.classList.remove('active');
                     }
                     if (previewPlaying) stopPreview(false);
+                    scheduleRender();
                 });
-                renderer.domElement.addEventListener('pointerup', (e) => {
+                displayCanvas.addEventListener('pointerup', (e) => {
                     if (!downPos || e.button !== 0) return;
                     const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
                     downPos = null;
                     if (moved > 5 || !raycaster || !camera) return;
-                    const rect = renderer.domElement.getBoundingClientRect();
+                    const rect = displayCanvas.getBoundingClientRect();
                     const ndc = new THREE.Vector2(
                         ((e.clientX - rect.left) / rect.width) * 2 - 1,
                         -((e.clientY - rect.top) / rect.height) * 2 + 1
@@ -406,47 +495,17 @@ export class Layer3DNode extends NodeBase {
                         if (hitId) { node.data.selectedLayer = hitId; renderList(); updateSceneMeshes(); }
                     }
                 });
-                controls.addEventListener('end', capture);
+                controls.addEventListener('start', () => { dragging = true; scheduleRender(); });
+                controls.addEventListener('change', () => { scheduleRender(); });
+                controls.addEventListener('end', () => { dragging = false; scheduleRender(); capture(); });
 
                 resizeObs = new ResizeObserver(() => {
-                    if (!renderer || !camera || disposed) return;
-                    const w = Math.max(200, viewportEl.clientWidth);
-                    const h = Math.max(160, viewportEl.clientHeight);
-                    camera.aspect = w / h;
-                    camera.updateProjectionMatrix();
-                    renderer.setSize(w, h);
+                    if (!camera || disposed) return;
+                    renderSortedFrame();
                 });
                 resizeObs.observe(viewportEl);
 
-                const animate = () => {
-                    if (disposed) return;
-                    animId = requestAnimationFrame(animate);
-                    if (exportingGif) return;
-                    if (previewPlaying) {
-                        const durMs = Math.max(1000, (node.data.animDuration || 3) * 1000);
-                        const u = ((performance.now() - previewStart) % durMs) / durMs;
-                        applyAnimPose(u, node.data.animPreset || 'explode', {
-                            baseCam: previewSaved,
-                            hideSelection: true
-                        });
-                    } else if (node.data.sway && swayBasePos) {
-                        const t = (performance.now() - swayStart) * 0.0011;
-                        const angle = Math.sin(t) * 0.34;
-                        const elev = Math.sin(t * 0.65) * 0.16;
-                        const cos = Math.cos(angle), sin = Math.sin(angle);
-                        camera.position.set(
-                            swayBasePos.x * cos - swayBasePos.z * sin,
-                            swayBasePos.y + elev,
-                            swayBasePos.x * sin + swayBasePos.z * cos
-                        );
-                        camera.lookAt(controls.target);
-                    } else {
-                        controls.update();
-                    }
-                    renderSortedFrame();
-                };
                 setView('iso');
-                animate();
             } catch (err) {
                 emptyEl.textContent = `Three.js unavailable: ${err.message}`;
                 emptyEl.style.display = 'flex';
@@ -541,7 +600,7 @@ export class Layer3DNode extends NodeBase {
                 if (!src) { analyzed.push({ layer, src: null, info: null }); continue; }
                 let info = imageCache.get(src);
                 if (!info) {
-                    info = await analyzeLayerImage(src, 1024);
+                    info = await analyzeLayerImage(src, 768);
                     if (info) imageCache.set(src, info);
                 }
                 analyzed.push({ layer, src, info });
@@ -692,6 +751,7 @@ export class Layer3DNode extends NodeBase {
             if (node.data.sway && camera) {
                 swayBasePos = camera.position.clone();
                 swayStart = performance.now();
+                scheduleRender();
             }
         });
 
@@ -845,6 +905,7 @@ export class Layer3DNode extends NodeBase {
             previewPlaying = true;
             previewBtn.classList.add('active');
             previewBtn.textContent = '■ Stop';
+            scheduleRender();
         });
 
         exportBtn.addEventListener('click', async (e) => {
@@ -856,7 +917,7 @@ export class Layer3DNode extends NodeBase {
             }
             await initThree();
             await updateSceneMeshes();
-            if (!renderer || !camera || !controls) return;
+            if (!scene || !camera || !controls) return;
 
             if (previewPlaying) stopPreview(true);
             node.data.sway = false;
@@ -869,7 +930,6 @@ export class Layer3DNode extends NodeBase {
             const savedState = saveCameraState();
             const prevW = viewportEl.clientWidth || 452;
             const prevH = viewportEl.clientHeight || 282;
-            const prevDpr = renderer.getPixelRatio();
 
             try {
                 const preset = node.data.animPreset || 'explode';
@@ -878,11 +938,6 @@ export class Layer3DNode extends NodeBase {
                 const totalFrames = Math.max(6, Math.round(dur * fps));
                 const outW = Math.max(240, Math.min(960, Number(node.data.animWidth) || 640));
                 const outH = Math.max(160, Math.round(outW / (prevW / prevH) / 2) * 2);
-
-                renderer.setPixelRatio(1);
-                renderer.setSize(outW, outH, false);
-                camera.aspect = outW / outH;
-                camera.updateProjectionMatrix();
 
                 const capCanvas = document.createElement('canvas');
                 capCanvas.width = outW;
@@ -895,8 +950,7 @@ export class Layer3DNode extends NodeBase {
                     if (disposed) return;
                     const u = forwardOnly && totalFrames > 1 ? i / (totalFrames - 1) : i / totalFrames;
                     applyAnimPose(u, preset, { baseCam: savedState, hideSelection: true });
-                    renderSortedFrame();
-                    capCtx.drawImage(renderer.domElement, 0, 0, outW, outH);
+                    renderSortedFrame({ targetCtx: capCtx, targetW: outW, targetH: outH, dpr: 1 });
                     frames.push(capCtx.getImageData(0, 0, outW, outH).data);
                     if (i % 3 === 0 || i === totalFrames - 1) {
                         exportBtn.textContent = `Rendering ${i + 1}/${totalFrames}…`;
@@ -918,11 +972,8 @@ export class Layer3DNode extends NodeBase {
                 console.error('GIF export failed:', err);
                 alert(`GIF export failed: ${err.message}`);
             } finally {
-                renderer.setPixelRatio(prevDpr);
-                renderer.setSize(prevW, prevH);
-                camera.aspect = prevW / prevH;
-                restoreCameraState(savedState);
                 exportingGif = false;
+                restoreCameraState(savedState);
                 exportBtn.disabled = false;
                 exportBtn.textContent = origText;
             }
@@ -951,12 +1002,15 @@ export class Layer3DNode extends NodeBase {
         node.data._cleanup3d = () => {
             disposed = true;
             if (animId) cancelAnimationFrame(animId);
+            rafRunning = false;
             resizeObs?.disconnect();
             for (const entry of meshMap.values()) disposeMeshEntry(entry);
             meshMap.clear();
+            imageCache.clear();
             controls?.dispose();
-            renderer?.dispose();
+            // Do NOT dispose sharedRenderer — it is shared across all 3D Layers nodes
             renderer = null;
+            scene = null;
         };
 
         nodeEl.querySelector('.node-close').addEventListener('click', () => {
