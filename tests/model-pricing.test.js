@@ -35,6 +35,7 @@ test('formatCredits handles singular and plural credits', () => {
 });
 
 test('getModelBadge returns combined USD price and credits', () => {
+    assert.equal(getModelBadge('gemini-nano-banana-3'), '~$0.05 · 3 Credits');
     assert.equal(getModelBadge('gemini-3.1-flash-image'), '~$0.10 · 4 Credits');
     assert.equal(getModelBadge('imagen-4.0-ultra-generate-001'), '$0.06 · 3 Credits');
     assert.equal(getModelBadge('flux-2-klein-9b-preview'), '$0.015 · 3 Credits');
@@ -42,6 +43,9 @@ test('getModelBadge returns combined USD price and credits', () => {
 });
 
 test('getPromptOptionLabel includes model name, capability, price, and credits', () => {
+    const labelNB3 = getPromptOptionLabel('gemini-nano-banana-3');
+    assert.equal(labelNB3, 'Nano Banana 3 (image edit · ~$0.05 · 3 Credits)');
+
     const labelFlash = getPromptOptionLabel('gemini-3.1-flash-image');
     assert.equal(labelFlash, 'Nano Banana Flash (image edit · ~$0.10 · 4 Credits)');
 
@@ -53,6 +57,7 @@ test('getPromptOptionLabel includes model name, capability, price, and credits',
 });
 
 test('getFormatOptionLabel includes model name, price, and credits', () => {
+    assert.equal(getFormatOptionLabel('gemini-nano-banana-3', 'Nano Banana 3'), 'Nano Banana 3 (~$0.05 · 3 Credits)');
     const label = getFormatOptionLabel('gemini-3.1-flash-image', 'Nano Banana Flash');
     assert.equal(label, 'Nano Banana Flash (~$0.10 · 4 Credits)');
 });

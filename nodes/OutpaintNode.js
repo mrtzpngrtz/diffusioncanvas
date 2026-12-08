@@ -15,6 +15,7 @@ const HANDLE = 14;            // handle hit size in CSS px
 const FILL = '#ffffff';       // blank-canvas colour the prompt refers to
 
 export const OUTPAINT_MODELS = [
+    { id: 'gemini-nano-banana-3', name: 'Nano Banana 3' },
     { id: 'gemini-3.1-flash-image', name: 'Nano Banana Flash' },
     { id: 'gemini-3-pro-image', name: 'Nano Banana Pro' },
     { id: 'gemini-2.5-flash-image', name: 'Nano Banana' },
@@ -78,6 +79,7 @@ export class OutpaintNode extends NodeBase {
                         <option value="standard">Standard</option>
                         <option value="hd" selected>HD</option>
                         <option value="4k">4K</option>
+                        <option value="8k" hidden disabled>8K</option>
                     </select>
                     <select class="output-format-select">
                         <option value="jpg" selected>JPG</option>
@@ -105,7 +107,7 @@ export class OutpaintNode extends NodeBase {
                 cropOnly: false,                                     // set from pad — no model needed
                 prompt: buildOutpaintPrompt(),
                 promptEdited: false,
-                model: 'gemini-3.1-flash-image',
+                model: 'gemini-nano-banana-3',
                 aspectRatio: 'original',
                 resolution: 'hd',
                 outputFormat: 'jpg',
@@ -348,7 +350,20 @@ export class OutpaintNode extends NodeBase {
             node.data.promptEdited = false;
             textarea.value = node.data.prompt;
         });
-        modelSel.addEventListener('change', (e) => { node.data.model = e.target.value; callbacks.updateGenerateButton(node); });
+        const syncResolutionOptions = () => {
+            const has8k = node.data.model === 'gemini-nano-banana-3';
+            const opt8k = resSel.querySelector('option[value="8k"]');
+            if (opt8k) {
+                opt8k.disabled = !has8k;
+                opt8k.hidden = !has8k;
+            }
+            if (!has8k && node.data.resolution === '8k') {
+                node.data.resolution = '4k';
+                resSel.value = '4k';
+            }
+        };
+        modelSel.addEventListener('change', (e) => { node.data.model = e.target.value; syncResolutionOptions(); callbacks.updateGenerateButton(node); });
+        syncResolutionOptions();
         resSel.addEventListener('change', (e) => { node.data.resolution = e.target.value; });
         fmtSel.addEventListener('change', (e) => {
             node.data.outputFormat = e.target.value;
@@ -366,6 +381,7 @@ export class OutpaintNode extends NodeBase {
             syncModeBtn();
             if ([...modelSel.options].some(o => o.value === node.data.model)) modelSel.value = node.data.model;
             else node.data.model = modelSel.value;
+            syncResolutionOptions();
             resSel.value = node.data.resolution || 'hd';
             fmtSel.value = node.data.outputFormat || 'jpg';
             textarea.value = node.data.prompt || buildOutpaintPrompt();

@@ -141,7 +141,7 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
             for (const method of ['GET', 'POST', 'DELETE']) assert.equal((await call(route, { token, cookie, method, body: method === 'POST' ? { state: 'private' } : undefined })).status, 403, route);
         }
         assert.equal((await call('/api/generate', { method: 'POST', body: { prompt: 'no auth' } })).status, 401);
-        for (const model of ['gemini-3.1-flash-image', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2-2026-04-21', 'gpt-image-1.5', 'flux-2-pro']) {
+        for (const model of ['gemini-nano-banana-3', 'gemini-3.1-flash-image', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2-2026-04-21', 'gpt-image-1.5', 'flux-2-pro']) {
             const payload = { model, prompt: 'PRIVATE_TEST_PROMPT', aspectRatio: '16:9', resolution: 'hd', outputFormat: 'png', quality: 'xhigh', complexity: 'medium' };
             const res = await call('/api/generate', { token, method: 'POST', body: payload });
             assert.equal(res.status, 200, await res.clone().text());
@@ -149,6 +149,13 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
             assert.ok(data.image.startsWith('data:image/'));
             assert.equal(data.creditsRemaining, undefined);
         }
+        // Nano Banana 3 supports 8K and 4:5 natively on generateContent
+        const nb3Res = await call('/api/generate', {
+            token, method: 'POST',
+            body: { model: 'gemini-nano-banana-3', prompt: 'PRIVATE_TEST_PROMPT', aspectRatio: '4:5', resolution: '8k', outputFormat: 'png' }
+        });
+        assert.equal(nb3Res.status, 200, await nb3Res.clone().text());
+        assert.ok((await nb3Res.json()).image.startsWith('data:image/'));
         // Multi-image edit on GPT Image 2.6 Sunburst hits /images/edits
         const editRes = await call('/api/generate', {
             token, method: 'POST',
@@ -192,6 +199,12 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
         }
         assert.deepEqual(await snapshot(path.join(temp, 'data')), before, 'API mode changed persistent data');
         const providerCalls = (await fs.readFile(providerLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+        const nb3Calls = providerCalls.filter(c => c.url.includes('/models/gemini-nano-banana-3:generateContent'));
+        assert.equal(nb3Calls.length, 2);
+        assert.equal(nb3Calls[0].body.generationConfig.imageConfig.imageSize, '2K');
+        assert.equal(nb3Calls[0].body.generationConfig.imageConfig.aspectRatio, '16:9');
+        assert.equal(nb3Calls[1].body.generationConfig.imageConfig.imageSize, '8K');
+        assert.equal(nb3Calls[1].body.generationConfig.imageConfig.aspectRatio, '4:5');
         const openaiGen = providerCalls.filter(c => c.url.endsWith('/images/generations'));
         assert.equal(openaiGen.length, 6);
         const sunburstGen = openaiGen.find(c => c.body?.model === 'gpt-image-2.6-sunburst');

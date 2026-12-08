@@ -72,6 +72,7 @@ export class PromptNode extends NodeBase {
                         <option value="standard">Standard</option>
                         <option value="hd" selected>HD</option>
                         <option value="4k">4K</option>
+                        <option value="8k" hidden disabled>8K</option>
                     </select>
                     <select class="output-format-select">
                         <option value="jpg" selected>JPG</option>
@@ -108,7 +109,7 @@ export class PromptNode extends NodeBase {
             </div>
             ${this.createConnectionPoints(nodeId, true, true)}
             <div class="node-actions">
-                <div class="model-indicator">Nano Banana Flash</div>
+                <div class="model-indicator">Nano Banana 3</div>
                 <button class="node-btn generate-btn" disabled>Generate Image</button>
             </div>
         `;
@@ -117,7 +118,7 @@ export class PromptNode extends NodeBase {
             id: nodeId,
             type: 'prompt',
             element: nodeEl,
-            data: { prompt: '', model: 'gemini-3.1-flash-image', aspectRatio: 'original', resolution: 'hd', outputFormat: 'jpg', steps: 50, guidance: 5, quality: 'auto', complexity: '', connectedImages: [] },
+            data: { prompt: '', model: 'gemini-nano-banana-3', aspectRatio: 'original', resolution: 'hd', outputFormat: 'jpg', steps: 50, guidance: 5, quality: 'auto', complexity: '', connectedImages: [] },
             position: { x, y }
         };
 
@@ -176,6 +177,20 @@ export class PromptNode extends NodeBase {
             openaiOptsRow.style.gridTemplateColumns = hasComplexity ? '1fr 1fr' : '1fr';
         };
 
+        const resolutionSelect = nodeEl.querySelector('.resolution-select');
+        const syncResolutionOptions = () => {
+            const has8k = node.data.model === 'gemini-nano-banana-3';
+            const opt8k = resolutionSelect.querySelector('option[value="8k"]');
+            if (opt8k) {
+                opt8k.disabled = !has8k;
+                opt8k.hidden = !has8k;
+            }
+            if (!has8k && node.data.resolution === '8k') {
+                node.data.resolution = '4k';
+                resolutionSelect.value = '4k';
+            }
+        };
+
         // Model select handling
         const modelSelect = nodeEl.querySelector('.model-select');
         for (const m of EXTRA_IMAGE_MODELS) {
@@ -189,10 +204,12 @@ export class PromptNode extends NodeBase {
             node.data.model = e.target.value;
             syncFluxParams();
             syncOpenAIParams();
+            syncResolutionOptions();
             callbacks.updateGenerateButton(node);
         });
         syncFluxParams();
         syncOpenAIParams();
+        syncResolutionOptions();
 
         openaiQualitySelect.addEventListener('change', (e) => { node.data.quality = e.target.value; });
         openaiComplexitySelect.addEventListener('change', (e) => { node.data.complexity = e.target.value; });
@@ -230,7 +247,6 @@ export class PromptNode extends NodeBase {
         });
         syncAspectRestore();
 
-        const resolutionSelect = nodeEl.querySelector('.resolution-select');
         resolutionSelect.addEventListener('change', (e) => {
             node.data.resolution = e.target.value;
         });

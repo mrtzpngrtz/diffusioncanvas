@@ -181,6 +181,7 @@ export const storage = {
     async getSettings() {
         const defaults = {
             modelCosts: {
+                'gemini-nano-banana-3': 3,
                 'gemini-3.1-flash-image': 4,
                 'gemini-3-pro-image': 6,
                 'gemini-2.5-flash-image': 2,
@@ -219,6 +220,7 @@ export const storage = {
             // is per run. Editable in the admin panel — see PRICE_NOTES in
             // admin.html for where each number comes from.
             modelPrices: {
+                'gemini-nano-banana-3': 0.0504,
                 'gemini-3.1-flash-image': 0.101,
                 'gemini-3-pro-image': 0.134,
                 'gemini-2.5-flash-image': 0.039,

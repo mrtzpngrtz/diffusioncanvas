@@ -1554,12 +1554,16 @@ app.post('/api/generate', isAuthenticated, async (req, res) => {
             // GEMINI MODELS: Use generateContent (supports multimodal)
             console.log(`Using ${selectedModel} for generation`);
 
-            // Map resolution → imageSize (Gemini 3 models support 1K/2K/4K natively)
-            const resolutionToImageSize = { standard: '1K', hd: '2K', '4k': '4K' };
+            // Map resolution → imageSize (Gemini 3 & Nano Banana 3 support 1K/2K/4K natively; Nano Banana 3 also supports 8K)
+            const supportsImageSize = selectedModel.startsWith('gemini-3') || selectedModel.startsWith('gemini-nano-banana-');
+            const supports8K = selectedModel === 'gemini-nano-banana-3';
+            const resolutionToImageSize = { standard: '1K', hd: '2K', '4k': '4K', '8k': supports8K ? '8K' : '4K' };
             const imageSizeParam = resolutionToImageSize[resolution] || '2K';
 
-            // Valid aspect ratios for Gemini image models
-            const GEMINI_ASPECT_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9'];
+            // Valid aspect ratios for Gemini image models (Gemini 3 & Nano Banana 3 also support 4:5 and 5:4)
+            const GEMINI_ASPECT_RATIOS = supportsImageSize
+                ? ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9']
+                : ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9'];
             // 'original' with no source size would land on the 1:1 fallback and
             // squash an edit into a square. When there is an input image, say
             // nothing instead and let the model follow it.
@@ -1586,11 +1590,10 @@ app.post('/api/generate', isAuthenticated, async (req, res) => {
                 });
             }
 
-            // Gemini 3 models support imageSize; Gemini 2.5 only supports aspectRatio
-            const isGemini3 = selectedModel.startsWith('gemini-3');
+            // Gemini 3 & Nano Banana 3 models support imageSize; Gemini 2.5 only supports aspectRatio
             const geminiImageConfig = {};
             if (!keepInputRatio) geminiImageConfig.aspectRatio = geminiAspectRatio;
-            if (isGemini3) geminiImageConfig.imageSize = imageSizeParam;
+            if (supportsImageSize) geminiImageConfig.imageSize = imageSizeParam;
 
             // Generate using Gemini model
             console.log(`Calling Gemini ${selectedModel} with ${contents.length - 1} image(s), aspectRatio=${geminiAspectRatio}, imageSize=${imageSizeParam}`);

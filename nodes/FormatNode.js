@@ -6,6 +6,7 @@ import { getFormatOptionLabel } from '../modules/ModelPricing.js';
 // selected "helper" instructions; it stays editable.
 
 export const FORMAT_MODELS = [
+    { id: 'gemini-nano-banana-3', name: 'Nano Banana 3' },
     { id: 'gemini-3.1-flash-image', name: 'Nano Banana Flash' },
     { id: 'gemini-3-pro-image', name: 'Nano Banana Pro' },
     { id: 'gemini-2.5-flash-image', name: 'Nano Banana' },
@@ -83,6 +84,7 @@ export class FormatNode extends NodeBase {
                         <option value="standard">Standard</option>
                         <option value="hd" selected>HD</option>
                         <option value="4k">4K</option>
+                        <option value="8k" hidden disabled>8K</option>
                     </select>
                     <select class="output-format-select">
                         <option value="jpg" selected>JPG</option>
@@ -109,7 +111,7 @@ export class FormatNode extends NodeBase {
                 formatOptions: { ...DEFAULT_OPTIONS },
                 prompt: '',
                 promptEdited: false,
-                model: 'gemini-3.1-flash-image',
+                model: 'gemini-nano-banana-3',
                 aspectRatio: '1:1',
                 resolution: 'hd',
                 outputFormat: 'jpg',
@@ -140,10 +142,25 @@ export class FormatNode extends NodeBase {
             composePrompt();
         });
 
+        const syncResolutionOptions = () => {
+            const has8k = node.data.model === 'gemini-nano-banana-3';
+            const opt8k = resSel.querySelector('option[value="8k"]');
+            if (opt8k) {
+                opt8k.disabled = !has8k;
+                opt8k.hidden = !has8k;
+            }
+            if (!has8k && node.data.resolution === '8k') {
+                node.data.resolution = '4k';
+                resSel.value = '4k';
+            }
+        };
+
         modelSel.addEventListener('change', (e) => {
             node.data.model = e.target.value;
+            syncResolutionOptions();
             callbacks.updateGenerateButton(node);
         });
+        syncResolutionOptions();
 
         checks.forEach(cb => {
             cb.addEventListener('change', (e) => {
@@ -175,6 +192,7 @@ export class FormatNode extends NodeBase {
             node.data.aspectRatio  = targetSel.value;
             if ([...modelSel.options].some(o => o.value === node.data.model)) modelSel.value = node.data.model;
             else node.data.model = modelSel.value;
+            syncResolutionOptions();
             checks.forEach(cb => { cb.checked = !!node.data.formatOptions[cb.dataset.key]; });
             resSel.value = node.data.resolution || 'hd';
             fmtSel.value = node.data.outputFormat || 'jpg';

@@ -157,17 +157,26 @@ export class NodeManager {
                         const aspectRestoreBtn = node.element.querySelector('.aspect-restore-btn');
                         if (aspectRestoreBtn) aspectRestoreBtn.style.display = data.aspectRatio === 'original' ? 'none' : '';
                     }
-                    if (data.resolution) {
-                        const resolutionSelect = node.element.querySelector('.resolution-select');
-                        if (resolutionSelect) resolutionSelect.value = data.resolution;
+                    if (data.model) {
+                        const modelSelect = node.element.querySelector('.model-select');
+                        if (modelSelect) modelSelect.value = data.model;
+                    }
+                    const resolutionSelect = node.element.querySelector('.resolution-select');
+                    if (resolutionSelect) {
+                        const has8k = (node.data.model || '') === 'gemini-nano-banana-3';
+                        const opt8k = resolutionSelect.querySelector('option[value="8k"]');
+                        if (opt8k) {
+                            opt8k.disabled = !has8k;
+                            opt8k.hidden = !has8k;
+                        }
+                        if (!has8k && node.data.resolution === '8k') {
+                            node.data.resolution = '4k';
+                        }
+                        if (node.data.resolution) resolutionSelect.value = node.data.resolution;
                     }
                     if (data.outputFormat) {
                         const outputFormatSelect = node.element.querySelector('.output-format-select');
                         if (outputFormatSelect) outputFormatSelect.value = data.outputFormat;
-                    }
-                    if (data.model) {
-                        const modelSelect = node.element.querySelector('.model-select');
-                        if (modelSelect) modelSelect.value = data.model;
                     }
                     // FLUX.2 [flex] params + row visibility
                     const fluxFlexRow = node.element.querySelector('.flux-flex-row');
@@ -585,7 +594,8 @@ export class NodeManager {
         // Update model indicator if present
         const modelIndicator = node.element.querySelector('.model-indicator');
         if (modelIndicator && node.data.model) {
-            if (node.data.model === 'gemini-3.1-flash-image' || node.data.model === 'gemini-3.1-flash-image-preview') modelIndicator.textContent = 'Nano Banana Flash';
+            if (node.data.model === 'gemini-nano-banana-3') modelIndicator.textContent = 'Nano Banana 3';
+            else if (node.data.model === 'gemini-3.1-flash-image' || node.data.model === 'gemini-3.1-flash-image-preview') modelIndicator.textContent = 'Nano Banana Flash';
             else if (node.data.model === 'gemini-3-pro-image' || node.data.model === 'gemini-3-pro-image-preview') modelIndicator.textContent = 'Nano Banana Pro';
             else if (node.data.model === 'gemini-2.5-flash-image') modelIndicator.textContent = 'Nano Banana';
             else if (node.data.model === 'imagen-4.0-ultra-generate-001') modelIndicator.textContent = 'Imagen Ultra';
@@ -1152,6 +1162,14 @@ export class NodeManager {
                 newNode.element.querySelector('.aspect-ratio-select').value = originalNode.data.aspectRatio;
                 const clonedRestoreBtn = newNode.element.querySelector('.aspect-restore-btn');
                 if (clonedRestoreBtn) clonedRestoreBtn.style.display = originalNode.data.aspectRatio === 'original' ? 'none' : '';
+                if (originalNode.data.model) {
+                    newNode.data.model = originalNode.data.model;
+                    const modelSelect = newNode.element.querySelector('.model-select');
+                    if (modelSelect) {
+                        modelSelect.value = originalNode.data.model;
+                        modelSelect.dispatchEvent(new Event('change'));
+                    }
+                }
                 if (originalNode.data.resolution) {
                     newNode.data.resolution = originalNode.data.resolution;
                     const resEl = newNode.element.querySelector('.resolution-select');
@@ -1161,14 +1179,6 @@ export class NodeManager {
                     newNode.data.outputFormat = originalNode.data.outputFormat;
                     const fmtEl = newNode.element.querySelector('.output-format-select');
                     if (fmtEl) fmtEl.value = originalNode.data.outputFormat;
-                }
-                if (originalNode.data.model) {
-                    newNode.data.model = originalNode.data.model;
-                    const modelSelect = newNode.element.querySelector('.model-select');
-                    if (modelSelect) {
-                        modelSelect.value = originalNode.data.model;
-                        modelSelect.dispatchEvent(new Event('change'));
-                    }
                 }
                 if (originalNode.data.quality) {
                     newNode.data.quality = originalNode.data.quality;

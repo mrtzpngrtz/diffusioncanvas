@@ -1,4 +1,5 @@
 export const DEFAULT_MODEL_PRICES = {
+    'gemini-nano-banana-3': 0.0504,
     'gemini-3.1-flash-image': 0.101,
     'gemini-3-pro-image': 0.134,
     'gemini-2.5-flash-image': 0.039,
@@ -31,6 +32,7 @@ export const DEFAULT_MODEL_PRICES = {
 };
 
 export const DEFAULT_MODEL_COSTS = {
+    'gemini-nano-banana-3': 3,
     'gemini-3.1-flash-image': 4,
     'gemini-3-pro-image': 6,
     'gemini-2.5-flash-image': 2,
@@ -96,6 +98,7 @@ export function getModelBadge(modelId, { unit = '' } = {}) {
 }
 
 export const PROMPT_IMAGE_MODELS = [
+    { id: 'gemini-nano-banana-3', name: 'Nano Banana 3', capability: 'image edit' },
     { id: 'gemini-3.1-flash-image', name: 'Nano Banana Flash', capability: 'image edit' },
     { id: 'gemini-3-pro-image', name: 'Nano Banana Pro', capability: 'image edit' },
     { id: 'gemini-2.5-flash-image', name: 'Nano Banana', capability: 'image edit' },
