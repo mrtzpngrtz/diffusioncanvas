@@ -220,13 +220,29 @@ export class Layer3DNode extends NodeBase {
             renderer.render(scene, camera);
         };
 
-        const applyAnimPose = (u, preset, { baseSpread, baseFov, hideSelection = false } = {}) => {
+        const computeFitDist = (fovDeg, spreadPct) => {
+            const H = 2.0, W = H * sceneAspect;
+            const aspect = camera?.aspect || 1.6;
+            const fovRad = THREE.MathUtils.degToRad(Math.max(10, fovDeg || 34));
+            const halfTan = Math.tan(fovRad / 2);
+            const distH = (H * 0.62) / halfTan;
+            const distW = (W * 0.62) / (halfTan * aspect);
+            const span = Math.max(0.5, (node.data.layers.length - 1) * 0.52 * ((spreadPct ?? 100) / 100));
+            return Math.max(distH, distW) + span * 0.65;
+        };
+
+        const applyAnimPose = (u, preset, { baseCam = null, hideSelection = false } = {}) => {
             if (!camera || !controls || !THREE) return;
-            const spread0 = baseSpread ?? (node.data.spread ?? 100);
-            const fov0 = baseFov ?? (node.data.fov ?? 34);
-            const count = Math.max(1, node.data.layers.length);
-            const span = Math.max(1.8, (count - 1) * 0.52 * (spread0 / 100));
-            const dist = Math.max(3.6, span * 1.45 + 2.4);
+            const spread0 = baseCam?.spread ?? (node.data.spread ?? 100);
+            const fov0 = baseCam?.fov ?? (node.data.fov ?? 34);
+            const dist = computeFitDist(fov0, spread0);
+            const bPos = baseCam?.pos
+                ? new THREE.Vector3(baseCam.pos[0], baseCam.pos[1], baseCam.pos[2])
+                : new THREE.Vector3(-dist * 0.68, dist * 0.14, dist * 0.78);
+            const bTarget = baseCam?.target
+                ? new THREE.Vector3(baseCam.target[0], baseCam.target[1], baseCam.target[2])
+                : new THREE.Vector3(0, 0, 0);
+
             const ease = (t) => 0.5 - 0.5 * Math.cos(Math.PI * t);
             const ping = (t) => 0.5 - 0.5 * Math.cos(2 * Math.PI * t);
             const lerp = (a, b, t) => a + (b - a) * t;
@@ -238,45 +254,61 @@ export class Layer3DNode extends NodeBase {
             if (preset === 'explode') {
                 const p = ping(u);
                 curSpread = spread0 * p;
+                const flatDist = computeFitDist(fov0, 0);
                 camera.position.set(
-                    lerp(0, -dist * 0.72, p),
-                    lerp(0, dist * 0.16, p),
-                    lerp(dist * 0.92, dist * 0.78, p)
+                    lerp(0, -dist * 0.68, p),
+                    lerp(0, dist * 0.14, p),
+                    lerp(flatDist, dist * 0.78, p)
                 );
                 controls.target.set(0, 0, 0);
             } else if (preset === 'zoomin') {
+                // Dolly straight in along the user's CURRENT camera direction (respects Front, 3/4, or custom angle)
                 const p = ping(u);
-                camera.position.set(
-                    lerp(-dist * 0.72, -dist * 0.20, p),
-                    lerp(dist * 0.14, dist * 0.03, p),
-                    lerp(dist * 0.84, dist * 0.42, p)
-                );
-                controls.target.set(0, 0, lerp(0, span * 0.25, p));
-                curFov = lerp(fov0, Math.min(55, fov0 + 6), p);
+                const offset = bPos.clone().sub(bTarget);
+                const scaleDist = lerp(1.0, 0.58, p);
+                camera.position.copy(bTarget).addScaledVector(offset, scaleDist);
+                controls.target.copy(bTarget);
             } else if (preset === 'pan') {
+                // Smooth horizontal parallax pan relative to the user's CURRENT camera orientation
                 const s = Math.sin(2 * Math.PI * u);
-                const c = Math.cos(2 * Math.PI * u);
-                camera.position.set(s * dist * 0.52, dist * 0.08 + c * 0.08, dist * 0.86);
-                controls.target.set(s * 0.55, 0, 0);
+                const forward = bTarget.clone().sub(bPos).normalize();
+                const right = new THREE.Vector3().crossVectors(forward, camera.up);
+                if (right.lengthSq() < 1e-4) right.set(1, 0, 0);
+                else right.normalize();
+                const panAmt = Math.max(0.6, bPos.distanceTo(bTarget) * 0.16);
+                camera.position.copy(bPos).addScaledVector(right, s * panAmt);
+                controls.target.copy(bTarget).addScaledVector(right, s * panAmt * 0.35);
             } else if (preset === 'orbit') {
-                const angle = 2 * Math.PI * u - Math.PI * 0.25;
-                camera.position.set(Math.sin(angle) * dist * 0.95, dist * 0.18, Math.cos(angle) * dist * 0.95);
-                controls.target.set(0, 0, 0);
+                // Seamless 360° orbit starting from the user's CURRENT camera angle & distance
+                const angle = 2 * Math.PI * u;
+                const off = bPos.clone().sub(bTarget);
+                const cos = Math.cos(angle), sin = Math.sin(angle);
+                camera.position.set(
+                    bTarget.x + off.x * cos - off.z * sin,
+                    bTarget.y + off.y,
+                    bTarget.z + off.x * sin + off.z * cos
+                );
+                controls.target.copy(bTarget);
             } else if (preset === 'ab') {
-                const kfA = node.data.keyframeA || { pos: [0, 0, dist * 0.95], target: [0, 0, 0], fov: fov0, spread: 0 };
-                const kfB = node.data.keyframeB || { pos: [-dist * 0.68, dist * 0.14, dist * 0.78], target: [0, 0, 0], fov: fov0, spread: spread0 };
+                const kfA = node.data.keyframeA || { pos: [0, 0, computeFitDist(fov0, 0)], target: [0, 0, 0], fov: fov0, spread: 0 };
+                const kfB = node.data.keyframeB || { pos: [bPos.x, bPos.y, bPos.z], target: [bTarget.x, bTarget.y, bTarget.z], fov: fov0, spread: spread0 };
                 const p = node.data.animLoop === 'forward' ? ease(u) : ping(u);
                 camera.position.set(lerp(kfA.pos[0], kfB.pos[0], p), lerp(kfA.pos[1], kfB.pos[1], p), lerp(kfA.pos[2], kfB.pos[2], p));
                 controls.target.set(lerp(kfA.target[0], kfB.target[0], p), lerp(kfA.target[1], kfB.target[1], p), lerp(kfA.target[2], kfB.target[2], p));
                 curFov = lerp(kfA.fov ?? fov0, kfB.fov ?? fov0, p);
                 curSpread = lerp(kfA.spread ?? spread0, kfB.spread ?? spread0, p);
             } else {
-                const a = Math.sin(2 * Math.PI * u) * 0.42;
-                const elev = Math.sin(4 * Math.PI * u) * 0.12;
-                const bx = -dist * 0.68, by = dist * 0.14, bz = dist * 0.78;
+                // Parallax sway around the user's CURRENT camera position
+                const a = Math.sin(2 * Math.PI * u) * 0.32;
+                const elev = Math.sin(4 * Math.PI * u) * 0.10;
+                const off = bPos.clone().sub(bTarget);
                 const cos = Math.cos(a), sin = Math.sin(a);
-                camera.position.set(bx * cos - bz * sin, by + elev, bx * sin + bz * cos);
-                controls.target.set(0, 0, 0);
+                camera.position.set(
+                    bTarget.x + off.x * cos - off.z * sin,
+                    bTarget.y + off.y + elev,
+                    bTarget.z + off.x * sin + off.z * cos
+                );
+                controls.target.copy(bTarget);
             }
 
             if (Math.abs(camera.fov - curFov) > 0.01) {
@@ -303,8 +335,7 @@ export class Layer3DNode extends NodeBase {
             node.data.sway = false;
             swayBtn.classList.remove('active');
             camera.up.set(0, 1, 0);
-            const span = Math.max(1.8, (node.data.layers.length - 1) * 0.52 * ((node.data.spread ?? 100) / 100));
-            const dist = Math.max(3.6, span * 1.45 + 2.4);
+            const dist = computeFitDist(camera.fov, node.data.spread ?? 100);
             if (view === 'front') camera.position.set(0, 0, dist);
             else if (view === 'side') camera.position.set(-dist * 1.05, 0.15, 0);
             else if (view === 'top') camera.position.set(0, dist * 1.15, 0.01);
@@ -393,8 +424,7 @@ export class Layer3DNode extends NodeBase {
                         const durMs = Math.max(1000, (node.data.animDuration || 3) * 1000);
                         const u = ((performance.now() - previewStart) % durMs) / durMs;
                         applyAnimPose(u, node.data.animPreset || 'explode', {
-                            baseSpread: previewSaved?.spread ?? node.data.spread,
-                            baseFov: previewSaved?.fov ?? node.data.fov,
+                            baseCam: previewSaved,
                             hideSelection: true
                         });
                     } else if (node.data.sway && swayBasePos) {
@@ -827,7 +857,7 @@ export class Layer3DNode extends NodeBase {
                 for (let i = 0; i < totalFrames; i++) {
                     if (disposed) return;
                     const u = forwardOnly && totalFrames > 1 ? i / (totalFrames - 1) : i / totalFrames;
-                    applyAnimPose(u, preset, { baseSpread: savedState.spread, baseFov: savedState.fov, hideSelection: true });
+                    applyAnimPose(u, preset, { baseCam: savedState, hideSelection: true });
                     renderSortedFrame();
                     capCtx.drawImage(renderer.domElement, 0, 0, outW, outH);
                     frames.push(capCtx.getImageData(0, 0, outW, outH).data);
