@@ -159,6 +159,7 @@ export class Layer3DNode extends NodeBase {
                 animDuration: 3,
                 animFps: 15,
                 animWidth: 640,
+                animRatio: 'auto',
                 animLoop: 'pingpong',
                 keyframeA: null,
                 keyframeB: null,
@@ -226,8 +227,8 @@ export class Layer3DNode extends NodeBase {
             if (!THREE || !scene || !camera || disposed) return;
             const r = getSharedRenderer(THREE);
             renderer = r;
-            const cssW = Math.max(200, Math.round(targetW || viewportEl.clientWidth || 452));
-            const cssH = Math.max(160, Math.round(targetH || viewportEl.clientHeight || 282));
+            const cssW = Math.max(64, Math.round(targetW || viewportEl.clientWidth || 452));
+            const cssH = Math.max(64, Math.round(targetH || viewportEl.clientHeight || 282));
             const ratio = dpr ?? Math.min(window.devicePixelRatio || 1, 1.5);
 
             if (sharedW !== cssW || sharedH !== cssH || sharedDpr !== ratio) {
@@ -503,9 +504,9 @@ export class Layer3DNode extends NodeBase {
 
                 resizeObs = new ResizeObserver(() => {
                     if (!camera || disposed) return;
-                    renderSortedFrame();
+                    applyViewportAspect();
                 });
-                resizeObs.observe(viewportEl);
+                resizeObs.observe(stageEl);
 
                 setView('iso');
             } catch (err) {
@@ -848,7 +849,57 @@ export class Layer3DNode extends NodeBase {
         const durSel     = nodeEl.querySelector('.l3d-dur-select');
         const fpsSel     = nodeEl.querySelector('.l3d-fps-select');
         const widthSel   = nodeEl.querySelector('.l3d-width-select');
+        const ratioSel   = nodeEl.querySelector('.l3d-ratio-select');
         const exportBtn  = nodeEl.querySelector('.l3d-export-gif-btn');
+
+        const parseAnimRatio = (val) => {
+            if (!val || val === 'auto') return null;
+            const [a, b] = String(val).split(':').map(Number);
+            return (a > 0 && b > 0) ? a / b : null;
+        };
+
+        const computeExportDims = () => {
+            const longest = Math.max(240, Math.min(960, Number(node.data.animWidth) || 640));
+            const fixed = parseAnimRatio(node.data.animRatio);
+            const stW = stageEl.clientWidth || 452;
+            const stH = stageEl.clientHeight || 282;
+            const aspect = fixed || (stW / stH);
+            if (aspect >= 1) {
+                return { outW: longest, outH: Math.max(120, Math.round(longest / aspect / 2) * 2) };
+            }
+            return { outW: Math.max(120, Math.round(longest * aspect / 2) * 2), outH: longest };
+        };
+
+        const syncExportLabel = () => {
+            if (exportingGif) return;
+            const { outW, outH } = computeExportDims();
+            exportBtn.textContent = `Export GIF (${outW}×${outH})`;
+        };
+
+        const applyViewportAspect = () => {
+            const fixed = parseAnimRatio(node.data.animRatio);
+            if (!fixed) {
+                viewportEl.style.width = '100%';
+                viewportEl.style.height = '100%';
+                viewportEl.classList.remove('cropped');
+            } else {
+                const stW = stageEl.clientWidth || 452;
+                const stH = stageEl.clientHeight || 282;
+                let vpW, vpH;
+                if (stW / stH > fixed) {
+                    vpH = stH;
+                    vpW = Math.max(80, Math.round(stH * fixed));
+                } else {
+                    vpW = stW;
+                    vpH = Math.max(80, Math.round(stW / fixed));
+                }
+                viewportEl.style.width = `${vpW}px`;
+                viewportEl.style.height = `${vpH}px`;
+                viewportEl.classList.add('cropped');
+            }
+            syncExportLabel();
+            if (scene && camera) renderSortedFrame();
+        };
 
         const saveCameraState = () => camera && controls ? ({
             pos: [camera.position.x, camera.position.y, camera.position.z],
@@ -889,7 +940,8 @@ export class Layer3DNode extends NodeBase {
         loopSel.addEventListener('change', (e) => { node.data.animLoop = e.target.value; });
         durSel.addEventListener('change',  (e) => { node.data.animDuration = +e.target.value || 3; });
         fpsSel.addEventListener('change',  (e) => { node.data.animFps = +e.target.value || 15; });
-        widthSel.addEventListener('change',(e) => { node.data.animWidth = +e.target.value || 640; });
+        widthSel.addEventListener('change',(e) => { node.data.animWidth = +e.target.value || 640; syncExportLabel(); });
+        ratioSel.addEventListener('change',(e) => { node.data.animRatio = e.target.value || 'auto'; applyViewportAspect(); });
 
         setABtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -940,16 +992,13 @@ export class Layer3DNode extends NodeBase {
             exportBtn.disabled = true;
 
             const savedState = saveCameraState();
-            const prevW = viewportEl.clientWidth || 452;
-            const prevH = viewportEl.clientHeight || 282;
 
             try {
                 const preset = node.data.animPreset || 'explode';
                 const dur = Math.max(1, Math.min(8, Number(node.data.animDuration) || 3));
                 const fps = Math.max(8, Math.min(24, Number(node.data.animFps) || 15));
                 const totalFrames = Math.max(6, Math.round(dur * fps));
-                const outW = Math.max(240, Math.min(960, Number(node.data.animWidth) || 640));
-                const outH = Math.max(160, Math.round(outW / (prevW / prevH) / 2) * 2);
+                const { outW, outH } = computeExportDims();
 
                 const capCanvas = document.createElement('canvas');
                 capCanvas.width = outW;
@@ -987,10 +1036,11 @@ export class Layer3DNode extends NodeBase {
                 exportingGif = false;
                 restoreCameraState(savedState);
                 exportBtn.disabled = false;
-                exportBtn.textContent = origText;
+                syncExportLabel();
             }
         });
         syncKfUI();
+        applyViewportAspect();
 
         node.syncSettingsUI = () => {
             spreadIn.value = node.data.spread ?? 100;
@@ -1007,7 +1057,9 @@ export class Layer3DNode extends NodeBase {
             durSel.value = String(node.data.animDuration || 3);
             fpsSel.value = String(node.data.animFps || 15);
             widthSel.value = String(node.data.animWidth || 640);
+            ratioSel.value = node.data.animRatio || 'auto';
             syncKfUI();
+            applyViewportAspect();
             if (node.data.connectedImages.length > 0 || !node.data.layers.some(l => l.kind === 'node')) {
                 refreshAll();
             } else {
@@ -1138,6 +1190,16 @@ export class Layer3DNode extends NodeBase {
                         </select>
                     </div>
                     <div class="l3d-gif-params">
+                        <select class="output-format-select l3d-ratio-select" title="Export aspect ratio">
+                            <option value="auto" selected>Format: Auto</option>
+                            <option value="1:1">1:1</option>
+                            <option value="4:5">4:5</option>
+                            <option value="9:16">9:16</option>
+                            <option value="16:9">16:9</option>
+                            <option value="3:2">3:2</option>
+                            <option value="4:3">4:3</option>
+                            <option value="21:9">21:9</option>
+                        </select>
                         <select class="output-format-select l3d-dur-select" title="Duration">
                             <option value="2">2s</option>
                             <option value="3" selected>3s</option>
@@ -1149,7 +1211,7 @@ export class Layer3DNode extends NodeBase {
                             <option value="15" selected>15 fps</option>
                             <option value="20">20 fps</option>
                         </select>
-                        <select class="output-format-select l3d-width-select" title="Export width">
+                        <select class="output-format-select l3d-width-select" title="Longest edge size">
                             <option value="480">480px</option>
                             <option value="640" selected>640px</option>
                             <option value="800">800px</option>

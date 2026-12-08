@@ -743,6 +743,7 @@ class App {
                     animDuration: node.type === 'layer3d' ? node.data.animDuration : null,
                     animFps: node.type === 'layer3d' ? node.data.animFps : null,
                     animWidth: node.type === 'layer3d' ? node.data.animWidth : null,
+                    animRatio: node.type === 'layer3d' ? node.data.animRatio : null,
                     animLoop: node.type === 'layer3d' ? node.data.animLoop : null,
                     keyframeA: node.type === 'layer3d' ? node.data.keyframeA : null,
                     keyframeB: node.type === 'layer3d' ? node.data.keyframeB : null,

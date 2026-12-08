@@ -5587,13 +5587,20 @@ body.dark-mode .comp-stage {
 
 .l3d-stage {
     position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     width: 100%;
     aspect-ratio: 16 / 10;
     min-height: 240px;
-    background: #1a1e24;
+    background: #101318;
     border: 1px solid var(--border);
     border-radius: 6px;
     overflow: hidden;
+}
+
+.l3d-viewport.cropped {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 
 .l3d-stage.drag-over {
@@ -5710,7 +5717,7 @@ body.dark-mode .comp-stage {
 
 .l3d-gif-params {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: 1.35fr 0.75fr 0.9fr 0.95fr;
     gap: 4px;
 }
 
