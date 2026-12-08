@@ -68,8 +68,9 @@ export class APIManager {
         });
     }
 
-    // Lossless PNG scaling — preserves RGBA alpha transparency and crisp edges
-    // for Nano Banana 3 (alpha edits, layer decomposition, upscale, hard masks).
+    // Alpha-preserving image prep for Nano Banana 3: keeps lossless PNG whenever
+    // the image has transparent pixels, and uses high-quality JPEG when fully
+    // opaque so photographic inputs stay compact and fast to upload.
     async compressImagePNG(imageData, maxEdge = 1536) {
         return new Promise((resolve, reject) => {
             const img = new Image();
@@ -85,8 +86,19 @@ export class APIManager {
                 const canvas = document.createElement('canvas');
                 canvas.width = width;
                 canvas.height = height;
-                canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-                resolve({ dataUrl: canvas.toDataURL('image/png'), width, height });
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, width, height);
+                let hasAlpha = false;
+                try {
+                    const data = ctx.getImageData(0, 0, width, height).data;
+                    for (let i = 3; i < data.length; i += 16) {
+                        if (data[i] < 250) { hasAlpha = true; break; }
+                    }
+                } catch {}
+                const dataUrl = hasAlpha
+                    ? canvas.toDataURL('image/png')
+                    : canvas.toDataURL('image/jpeg', 0.92);
+                resolve({ dataUrl, width, height });
             };
             img.onerror = () => reject(new Error('Failed to load image'));
             img.src = imageData;

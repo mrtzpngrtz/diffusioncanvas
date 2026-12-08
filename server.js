@@ -92,6 +92,7 @@ app.use(helmet({
 
 const LARGE_BODY_ROUTES = new Set([
     '/api/generate',
+    '/api/nano-banana-3',
     '/api/generate-video',
     '/api/generate-3d',
     '/api/chat',

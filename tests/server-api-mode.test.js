@@ -166,7 +166,7 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
 
         const nb3Decompose = await call('/api/nano-banana-3', {
             token, method: 'POST',
-            body: { mode: 'decompose', prompt: 'Decompose into 3 layers', images: ['data:image/png;base64,aW1hZ2U='], resolution: 'hd', thinkingLevel: 'high' }
+            body: { mode: 'decompose', prompt: 'Decompose into 3 layers', images: ['data:image/png;base64,' + 'A'.repeat(2.5 * 1024 * 1024)], resolution: 'hd', thinkingLevel: 'high' }
         });
         assert.equal(nb3Decompose.status, 200, await nb3Decompose.clone().text());
         const nb3DecomposeData = await nb3Decompose.json();
