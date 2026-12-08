@@ -228,7 +228,7 @@ export class Layer3DNode extends NodeBase {
             renderer = r;
             const cssW = Math.max(200, Math.round(targetW || viewportEl.clientWidth || 452));
             const cssH = Math.max(160, Math.round(targetH || viewportEl.clientHeight || 282));
-            const ratio = dpr ?? Math.min(window.devicePixelRatio || 1, 2);
+            const ratio = dpr ?? Math.min(window.devicePixelRatio || 1, 1.5);
 
             if (sharedW !== cssW || sharedH !== cssH || sharedDpr !== ratio) {
                 r.setPixelRatio(ratio);
