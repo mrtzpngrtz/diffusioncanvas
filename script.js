@@ -1002,6 +1002,12 @@ class App {
         this.connectionManager.drawConnections();
         
         await Promise.all(promises);
+        // Re-render derived visual nodes now that all source images have loaded from storage
+        for (const node of this.nodeManager.nodes) {
+            if (['layer3d', 'comp', 'outpaint', 'compare'].includes(node.type)) {
+                await node.refresh?.();
+            }
+        }
         this.canvasManager.updateMinimap();
     }
 }

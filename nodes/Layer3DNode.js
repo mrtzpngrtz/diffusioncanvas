@@ -16,7 +16,7 @@ let sharedRenderer = null;
 let sharedW = 0, sharedH = 0, sharedDpr = 0;
 function getSharedRenderer(THREE) {
     if (!sharedRenderer) {
-        sharedRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+        sharedRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
         sharedRenderer.outputColorSpace = THREE.SRGBColorSpace;
         sharedW = 0; sharedH = 0; sharedDpr = 0;
         sharedRenderer.domElement.addEventListener('webglcontextlost', (e) => {
@@ -196,8 +196,8 @@ export class Layer3DNode extends NodeBase {
         let rootGroup = null, raycaster = null, animId = null, resizeObs = null;
         let disposed = false, swayStart = performance.now(), swayBasePos = null;
         let previewPlaying = false, previewStart = 0, previewSaved = null, exportingGif = false;
-        let dragging = false, lastActive = 0, rafRunning = false;
-        let sceneAspect = 16 / 9;
+        let dragging = false, lastActive = 0, rafRunning = false, initPromise = null;
+        let sceneAspect = 16 / 9, framedOnce = false;
 
         const syncLayerTransforms = (spreadPct = node.data.spread ?? 100, hideSelection = false) => {
             const count = node.data.layers.length;
@@ -438,8 +438,10 @@ export class Layer3DNode extends NodeBase {
             capture();
         };
 
-        const initThree = async () => {
-            if (scene || disposed) return;
+        const initThree = () => {
+            if (scene || disposed) return Promise.resolve();
+            if (initPromise) return initPromise;
+            initPromise = (async () => {
             try {
                 THREE = await import('three');
                 const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
@@ -507,9 +509,12 @@ export class Layer3DNode extends NodeBase {
 
                 setView('iso');
             } catch (err) {
+                initPromise = null;
                 emptyEl.textContent = `Three.js unavailable: ${err.message}`;
                 emptyEl.style.display = 'flex';
             }
+            })();
+            return initPromise;
         };
         const srcOf = (layer) => {
             if (layer.kind === 'node') {
@@ -614,9 +619,11 @@ export class Layer3DNode extends NodeBase {
             const frameMode = node.data.frameMode || 'tight';
             const borderColor = node.data.bgColor === '#e8eaee' ? 0x22262e : 0xf2f4f8;
 
+            let renderedAny = false;
             analyzed.forEach(({ layer, src, info }, idx) => {
                 let entry = meshMap.get(layer.id);
                 if (!info) { if (entry) entry.group.visible = false; return; }
+                renderedAny = true;
                 const effectiveFrameMode = (frameMode !== 'off' && layer.showFrame !== false) ? frameMode : 'off';
                 const useTight = effectiveFrameMode === 'tight' && info.bounds.isTight;
                 const frameKey = `${effectiveFrameMode}:${useTight ? 'T' : 'F'}:${W.toFixed(3)}:${info.bounds.x0.toFixed(3)}:${info.bounds.y0.toFixed(3)}:${info.bounds.x1.toFixed(3)}:${info.bounds.y1.toFixed(3)}`;
@@ -640,7 +647,12 @@ export class Layer3DNode extends NodeBase {
                 }
             });
 
-            capture();
+            if (renderedAny && !framedOnce) {
+                framedOnce = true;
+                setView('iso');
+            } else {
+                capture();
+            }
         };
         const fmtLayerCtrls = () => {
             const l = selected();
@@ -996,7 +1008,11 @@ export class Layer3DNode extends NodeBase {
             fpsSel.value = String(node.data.animFps || 15);
             widthSel.value = String(node.data.animWidth || 640);
             syncKfUI();
-            refreshAll();
+            if (node.data.connectedImages.length > 0 || !node.data.layers.some(l => l.kind === 'node')) {
+                refreshAll();
+            } else {
+                renderList();
+            }
         };
 
         node.data._cleanup3d = () => {

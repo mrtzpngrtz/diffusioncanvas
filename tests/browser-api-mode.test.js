@@ -264,10 +264,11 @@ test('real Chromium browser: API entry, canvas, transient preferences, download,
         const demoBoardId = await cdp.evaluate(`(async () => {
             const response = await fetch('/api/images', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({data:${JSON.stringify(demoVideo)}})});
             const {id:videoRef} = await response.json();
-            const state = {version:'1.0', zoom:1, panX:0, panY:0, nodeIdCounter:2, nodes:[
+            const state = {version:'1.0', zoom:1, panX:0, panY:0, nodeIdCounter:3, nodes:[
                 {id:'node-0', type:'result', position:{x:50,y:50}, data:{imageData:${JSON.stringify(demoImage)}, prompt:'Example image'}},
-                {id:'node-1', type:'videoresult', position:{x:500,y:50}, data:{videoRef, prompt:'Example video'}}
-            ], connections:[]};
+                {id:'node-1', type:'videoresult', position:{x:500,y:50}, data:{videoRef, prompt:'Example video'}},
+                {id:'node-2', type:'layer3d', position:{x:950,y:50}, data:{spread:100, fov:34, frameMode:'tight', bgColor:'#1a1e24', layers:[{id:'L1', kind:'node', sourceId:'node-0', name:'Layer 1', zOffset:0, x:0, y:0, scale:1, opacity:1, visible:true, showFrame:true}]}}
+            ], connections:[{from:'node-0', to:'node-2'}]};
             const board = await (await fetch('/api/boards', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:'Browser media example', state})})).json();
             return board.id;
         })()`);
@@ -296,6 +297,23 @@ test('real Chromium browser: API entry, canvas, transient preferences, download,
             await sleep(50);
         }
         assert.equal(await cdp.evaluate('sessionStorage.getItem("diffusionCanvas_sessionBoardId")'), demoBoardId, 'Login-mode board restoration must survive authentication refresh');
+        // Verify 3D Layers node actually rendered its connected server-fetched image after reload (not blank charcoal)
+        let l3dRendered = false;
+        for (let i = 0; i < 60; i++) {
+            l3dRendered = await cdp.evaluate(`(() => {
+                const c = document.querySelector('.layer3d-node canvas.l3d-canvas');
+                if (!c || c.width < 10 || c.height < 10) return false;
+                const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+                let nonBg = 0;
+                for (let p = 0; p < d.length; p += 16) {
+                    if (Math.abs(d[p] - 26) + Math.abs(d[p+1] - 30) + Math.abs(d[p+2] - 36) > 40) nonBg++;
+                }
+                return nonBg > 100;
+            })()`);
+            if (l3dRendered) break;
+            await sleep(50);
+        }
+        assert.equal(l3dRendered, true, '3D Layers canvas must render connected layers after board reload');
         await cdp.evaluate('document.getElementById("publishApiExampleBtn").click()');
         assert.equal(await cdp.evaluate('document.getElementById("confirmDialog").classList.contains("active")'), true);
         await cdp.evaluate('document.getElementById("confirmOk").click()');
