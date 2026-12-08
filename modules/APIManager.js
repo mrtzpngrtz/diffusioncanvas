@@ -68,6 +68,59 @@ export class APIManager {
         });
     }
 
+    // Lossless PNG scaling — preserves RGBA alpha transparency and crisp edges
+    // for Nano Banana 3 (alpha edits, layer decomposition, upscale, hard masks).
+    async compressImagePNG(imageData, maxEdge = 1536) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+                let width = img.naturalWidth || img.width;
+                let height = img.naturalHeight || img.height;
+                const longest = Math.max(width, height);
+                if (longest > maxEdge) {
+                    const scale = maxEdge / longest;
+                    width = Math.max(1, Math.round(width * scale));
+                    height = Math.max(1, Math.round(height * scale));
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+                resolve({ dataUrl: canvas.toDataURL('image/png'), width, height });
+            };
+            img.onerror = () => reject(new Error('Failed to load image'));
+            img.src = imageData;
+        });
+    }
+
+    // Convert a painted Draw overlay (transparent canvas with colored strokes)
+    // or a connected mask image into a matching-size white-on-black binary PNG.
+    async buildBinaryMask(maskSrc, targetWidth, targetHeight, fromOverlay = true) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = targetWidth;
+                canvas.height = targetHeight;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+                const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+                const d = imgData.data;
+                for (let i = 0; i < d.length; i += 4) {
+                    const isWhite = fromOverlay
+                        ? d[i + 3] > 16
+                        : (d[i + 3] > 16 && (d[i] + d[i + 1] + d[i + 2]) / 3 > 127);
+                    const v = isWhite ? 255 : 0;
+                    d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+                }
+                ctx.putImageData(imgData, 0, 0);
+                resolve(canvas.toDataURL('image/png'));
+            };
+            img.onerror = () => reject(new Error('Failed to load mask image'));
+            img.src = maskSrc;
+        });
+    }
+
     // Native pixel size of the first connected medium (image / result / drawing).
     // Used server-side to honour aspectRatio 'original'.
     _sourceDimensions(node) {
@@ -274,6 +327,118 @@ export class APIManager {
                 errorMessage += '\nRun: npm start';
             }
             alert(errorMessage);
+            return { success: false, error: error.message };
+        } finally {
+            generateBtn.disabled = false;
+            generateBtn.textContent = originalText;
+        }
+    }
+
+    // ── NANO BANANA 3 (v1beta Interactions API) ──────────────────────────────
+    async generateNanoBanana3(node) {
+        const mode = node.data.nb3Mode || 'alpha';
+        const promptParts = [];
+        for (const p of node.data.connectedPrompts || []) {
+            const t = (p.data.prompt || '').trim();
+            if (t) promptParts.push(t);
+        }
+        const own = (node.data.prompt || '').trim();
+        if (own) promptParts.push(own);
+        const prompt = promptParts.join(', ');
+
+        const imageNodes = [...(node.data.connectedImages || [])];
+        if ((mode === 'upscale' || mode === 'decompose' || mode === 'mask') && imageNodes.length === 0) {
+            this.uiManager.updateStatus('Connect an image first', '#e74c3c');
+            return { success: false };
+        }
+        if (mode !== 'upscale' && !prompt) {
+            this.uiManager.updateStatus('No prompt provided', '#e74c3c');
+            return { success: false };
+        }
+
+        const generateBtn = node.element.querySelector('.generate-btn');
+        const originalText = generateBtn.textContent;
+        generateBtn.disabled = true;
+        generateBtn.innerHTML = '<span class="loading"></span> Generating…';
+        this.uiManager.updateStatus(`Nano Banana 3 (${mode})…`, '#667eea');
+
+        try {
+            const images = [];
+            let maskImage = null;
+
+            for (const n of imageNodes) {
+                if (n.refresh) await n.refresh();
+            }
+
+            if (mode === 'mask') {
+                const baseNode = imageNodes[0];
+                if (!baseNode?.data?.imageData) throw new Error('Base image is not ready.');
+                const basePng = await this.compressImagePNG(baseNode.data.imageData, 1536);
+                images.push(basePng.dataUrl);
+
+                if (baseNode.data.maskData) {
+                    maskImage = await this.buildBinaryMask(baseNode.data.maskData, basePng.width, basePng.height, true);
+                    for (const extra of imageNodes.slice(1)) {
+                        if (extra.data?.imageData) images.push((await this.compressImagePNG(extra.data.imageData, 1536)).dataUrl);
+                    }
+                } else if (imageNodes[1]?.data?.imageData) {
+                    maskImage = await this.buildBinaryMask(imageNodes[1].data.imageData, basePng.width, basePng.height, false);
+                    for (const extra of imageNodes.slice(2)) {
+                        if (extra.data?.imageData) images.push((await this.compressImagePNG(extra.data.imageData, 1536)).dataUrl);
+                    }
+                } else {
+                    throw new Error('Hard Mask Edit needs a painted mask (Draw on the connected image) or a 2nd mask image.');
+                }
+            } else {
+                const maxEdge = mode === 'upscale' ? 2048 : 1536;
+                for (const n of imageNodes.slice(0, 14)) {
+                    if (!n.data?.imageData) continue;
+                    let src = n.data.imageData;
+                    if (n.data.overlayText?.trim()) src = await this._compositeText(src, n.data.overlayText);
+                    if (n.data.maskData) src = await this._compositeMask(src, n.data.maskData);
+                    images.push((await this.compressImagePNG(src, maxEdge)).dataUrl);
+                }
+            }
+
+            const response = await fetch('/api/nano-banana-3', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mode,
+                    prompt,
+                    images,
+                    maskImage,
+                    background: node.data.nb3Background || 'transparent',
+                    aspectRatio: node.data.aspectRatio || 'original',
+                    resolution: node.data.resolution || 'hd',
+                    outputFormat: node.data.outputFormat || 'png',
+                    thinkingLevel: node.data.nb3Thinking || 'medium',
+                    ...this._sourceDimensions(node)
+                })
+            });
+
+            if (!response.ok) {
+                let msg = `HTTP ${response.status}`;
+                try { msg = (await response.json()).error || msg; } catch {}
+                throw new Error(msg);
+            }
+
+            const result = await response.json();
+            return {
+                success: true,
+                image: result.image,
+                images: result.images || (result.image ? [result.image] : []),
+                svg: result.svg || null,
+                text: result.text || null,
+                mode,
+                prompt: prompt || `Upscale (${(node.data.resolution || '4k').toUpperCase()})`,
+                model: 'gemini-nano-banana-3',
+                creditsRemaining: result.creditsRemaining
+            };
+        } catch (error) {
+            console.error('Nano Banana 3 error:', error);
+            this.uiManager.updateStatus(`Error: ${error.message}`, '#e74c3c');
+            alert(`Nano Banana 3 failed: ${error.message}`);
             return { success: false, error: error.message };
         } finally {
             generateBtn.disabled = false;

@@ -138,7 +138,7 @@ export function updateModelPricing(costs, prices) {
 
 export function refreshAllModelSelects() {
     if (typeof document === 'undefined') return;
-    document.querySelectorAll('.prompt-node:not(.video-node):not(.chat-node):not(.format-node):not(.outpaint-node) select.model-select').forEach(sel => {
+    document.querySelectorAll('.prompt-node:not(.video-node):not(.chat-node):not(.format-node):not(.outpaint-node):not(.nanobanana3-node) select.model-select').forEach(sel => {
         sel.querySelectorAll('option').forEach(opt => {
             const newLabel = getPromptOptionLabel(opt.value);
             if (newLabel) opt.textContent = newLabel;
@@ -170,5 +170,10 @@ export function refreshAllModelSelects() {
                 opt.textContent = badge ? `${baseName} (${badge})` : baseName;
             }
         });
+    });
+
+    document.querySelectorAll('.nb3-model-indicator').forEach(el => {
+        const badge = getModelBadge('gemini-nano-banana-3');
+        el.textContent = badge ? `Nano Banana 3 · ${badge}` : 'Nano Banana 3';
     });
 }

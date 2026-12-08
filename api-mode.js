@@ -83,7 +83,7 @@ export function resolveProviderKey(settingsKey, envKey, settings, env = process.
 export function apiModeRouteAllowed(method, pathname) {
     if (method === 'PUT') return pathname === '/api/api-mode';
     if (method === 'GET') return ['/api/user', '/api/config', '/api/workflows', '/api/api-example'].includes(pathname) || /^\/api\/video-jobs\/[^/]+$/.test(pathname);
-    if (method === 'POST') return ['/api/generate', '/api/generate-video', '/api/generate-3d', '/api/chat'].includes(pathname);
+    if (method === 'POST') return ['/api/generate', '/api/nano-banana-3', '/api/generate-video', '/api/generate-3d', '/api/chat'].includes(pathname);
     return method === 'DELETE' && pathname === '/api/api-mode';
 }
 

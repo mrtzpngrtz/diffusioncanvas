@@ -89,6 +89,7 @@ export class ResultNode extends NodeBase {
             <button class="icon-btn meta-btn" title="Prompt / model"><svg class="icon"><use href="#i-chat"/></svg></button>
             <button class="icon-btn lightbox-btn" title="View Full Size"><svg class="icon"><use href="#i-maximize"/></svg></button>
             <button class="icon-btn download-btn" title="Download"><svg class="icon"><use href="#i-download"/></svg></button>
+            <button class="icon-btn download-svg-btn" title="Download layered SVG" style="display:none">SVG</button>
             <button class="icon-btn icon-btn-std" title="Toggle size: standard / large"><svg class="icon"><use href="#i-fit"/></svg></button>
             <button class="icon-btn draw-toggle-btn" title="Draw / Annotate"><svg class="icon"><use href="#i-pencil"/></svg></button>
             <button class="icon-btn node-clone" title="Clone Node"><svg class="icon"><use href="#i-copy"/></svg></button>
@@ -103,8 +104,25 @@ export class ResultNode extends NodeBase {
         const metaBtn    = actionButtons.querySelector('.meta-btn');
         const lightboxBtn = actionButtons.querySelector('.lightbox-btn');
         const downloadBtn = actionButtons.querySelector('.download-btn');
+        const downloadSvgBtn = actionButtons.querySelector('.download-svg-btn');
         const stdBtn = actionButtons.querySelector('.icon-btn-std');
         const drawBtn = actionButtons.querySelector('.draw-toggle-btn');
+
+        node.syncSvgUI = () => {
+            downloadSvgBtn.style.display = node.data.svgData ? '' : 'none';
+        };
+
+        downloadSvgBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!node.data.svgData) return;
+            const blob = new Blob([node.data.svgData], { type: 'image/svg+xml;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'nano-banana-3-layered.svg';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
 
         starBtn.addEventListener('click', (e) => {
             e.stopPropagation();

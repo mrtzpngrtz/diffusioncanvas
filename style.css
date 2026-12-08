@@ -5548,3 +5548,33 @@ body.dark-mode .comp-stage {
 
 .context-menu-group + .context-menu-group { margin-top: 0; }
 .context-menu-item + .context-menu-group { margin-top: 4px; border-top: 1px solid var(--border-light); padding-top: 8px; }
+
+/* ============ NANO BANANA 3 NODE & SVG RESULT ============ */
+
+.nb3-hint {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1.4;
+    color: var(--text-muted);
+    background: var(--bg);
+    border: 1px solid var(--border-light);
+    padding: 6px 8px;
+}
+
+.nanobanana3-node .nb3-prompt {
+    min-height: 76px;
+}
+
+.nanobanana3-node .nb3-wire-comp {
+    margin-top: 2px;
+}
+
+.image-actions .download-svg-btn {
+    width: auto;
+    padding: 0 6px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+

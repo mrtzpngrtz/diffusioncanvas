@@ -79,7 +79,7 @@ test('API mode never falls back to host keys; account mode still does', () => {
 test('only stateless generation, config and owned job routes are allowed', () => {
     assert.equal(apiModeRouteAllowed('GET', '/api/api-example'), true);
     for (const method of ['POST', 'PUT', 'DELETE']) assert.equal(apiModeRouteAllowed(method, '/api/api-example'), false);
-    for (const path of ['/api/generate', '/api/generate-video', '/api/generate-3d', '/api/chat']) assert.equal(apiModeRouteAllowed('POST', path), true);
+    for (const path of ['/api/generate', '/api/nano-banana-3', '/api/generate-video', '/api/generate-3d', '/api/chat']) assert.equal(apiModeRouteAllowed('POST', path), true);
     assert.equal(apiModeRouteAllowed('GET', '/api/video-jobs/job-123'), true);
     assert.equal(apiModeRouteAllowed('DELETE', '/api/api-mode'), true);
     assert.equal(apiModeRouteAllowed('PUT', '/api/api-mode'), true);

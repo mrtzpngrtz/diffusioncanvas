@@ -688,6 +688,100 @@ function resolveAspectRatio(requested, sourceWidth, sourceHeight, supported, fal
     return fallback;
 }
 
+// ── Nano Banana 3 (v1beta Interactions API) ──────────────────────────────────
+const NB3_MODES = new Set(['alpha', 'decompose', 'mask', 'upscale', 'svg']);
+const NB3_ASPECT_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+const NB3_SIZE_MAP = { standard: '1K', hd: '2K', '4k': '4K', '8k': '8K' };
+const NB3_THINKING_VALUES = new Set(['minimal', 'medium', 'high']);
+const NB3_BG_VALUES = new Set(['auto', 'transparent', 'opaque']);
+
+function buildNanoBanana3Payload({
+    mode = 'alpha', prompt = '', images = [], maskImage = null,
+    background = 'transparent', aspectRatio = 'original', resolution = 'hd',
+    outputFormat = 'png', thinkingLevel = 'medium', sourceWidth = null, sourceHeight = null
+}) {
+    const toImageBlock = (dataUrl, annotations = null) => {
+        const m = String(dataUrl).match(/^data:([^;]+);base64,(.*)$/s);
+        const block = { type: 'image', mime_type: m ? m[1] : 'image/png', data: m ? m[2] : String(dataUrl) };
+        if (annotations) block.annotations = annotations;
+        return block;
+    };
+
+    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    const inputImages = Array.isArray(images) ? images.filter(Boolean).slice(0, 14) : [];
+    const keepInputRatio = aspectRatio === 'original' && !(sourceWidth > 0 && sourceHeight > 0) && inputImages.length > 0;
+    const resolvedRatio = keepInputRatio ? undefined : resolveAspectRatio(aspectRatio, sourceWidth, sourceHeight, NB3_ASPECT_RATIOS);
+
+    let imageSize = NB3_SIZE_MAP[resolution] || '2K';
+    if (mode === 'upscale' && imageSize === '1K') imageSize = '2K';
+    const thinking = NB3_THINKING_VALUES.has(thinkingLevel) ? thinkingLevel : 'medium';
+    const bg = NB3_BG_VALUES.has(background) ? background : 'transparent';
+    const requestedMime = outputFormat === 'jpg' ? 'image/jpeg' : 'image/png';
+    const mimeType = (mode === 'alpha' && bg === 'transparent') || mode === 'decompose' || mode === 'mask'
+        ? 'image/png' : requestedMime;
+
+    const payload = { api_version: 'v1beta', model: 'gemini-nano-banana-3' };
+
+    if (mode === 'upscale') {
+        payload.input = [toImageBlock(inputImages[0])];
+        payload.generation_config = { image_config: { task: 'upscale' } };
+        payload.response_format = { type: 'image', image_size: imageSize, mime_type: mimeType };
+    } else if (mode === 'svg') {
+        payload.input = inputImages.length > 0
+            ? [...inputImages.map(img => toImageBlock(img)), { type: 'text', text: trimmedPrompt }]
+            : trimmedPrompt;
+        payload.response_modalities = ['text', 'image'];
+        payload.generation_config = { image_config: { task: 'svg_layering' }, thinking_level: thinking };
+        payload.response_format = { type: 'image', image_size: imageSize, ...(resolvedRatio ? { aspect_ratio: resolvedRatio } : {}) };
+    } else if (mode === 'mask') {
+        payload.input = [
+            toImageBlock(inputImages[0], [{ type: 'image_metadata', reference_type: 'base_image' }]),
+            toImageBlock(maskImage, [{ type: 'image_metadata', reference_type: 'mask' }]),
+            ...inputImages.slice(1).map(img => toImageBlock(img)),
+            { type: 'text', text: trimmedPrompt }
+        ];
+        payload.response_modalities = ['text', 'image'];
+        payload.generation_config = { thinking_level: thinking };
+        payload.response_format = { type: 'image', mime_type: 'image/png', image_size: imageSize, ...(resolvedRatio ? { aspect_ratio: resolvedRatio } : {}) };
+    } else if (mode === 'decompose') {
+        payload.input = [toImageBlock(inputImages[0]), { type: 'text', text: trimmedPrompt }];
+        payload.generation_config = { thinking_level: thinking };
+        payload.response_format = { type: 'image', mime_type: 'image/png', image_size: imageSize, ...(resolvedRatio ? { aspect_ratio: resolvedRatio } : {}) };
+    } else {
+        payload.input = inputImages.length > 0
+            ? [...inputImages.map(img => toImageBlock(img)), { type: 'text', text: trimmedPrompt }]
+            : trimmedPrompt;
+        payload.generation_config = { thinking_level: thinking };
+        payload.response_format = { type: 'image', background: bg, mime_type: mimeType, image_size: imageSize, ...(resolvedRatio ? { aspect_ratio: resolvedRatio } : {}) };
+    }
+    return { payload, imageSize, resolvedRatio, inputCount: inputImages.length };
+}
+
+function extractNanoBanana3Outputs(interaction) {
+    const outImages = [];
+    let outSvg = null;
+    const textParts = [];
+    const decodeSvg = (raw) => String(raw).trimStart().startsWith('<') ? String(raw) : Buffer.from(String(raw), 'base64').toString('utf8');
+
+    for (const step of interaction?.steps || []) {
+        if (step.type !== 'model_output') continue;
+        for (const item of step.content || []) {
+            if (item.type === 'text' && item.text) textParts.push(item.text);
+            else if (item.type === 'image' && item.data) {
+                const m = String(item.mime_type || 'image/png');
+                if (m.includes('svg')) outSvg = decodeSvg(item.data);
+                else outImages.push(`data:${m};base64,${item.data}`);
+            }
+        }
+    }
+    if (outImages.length === 0 && !outSvg && interaction?.output_image?.data) {
+        const m = String(interaction.output_image.mime_type || 'image/png');
+        if (m.includes('svg')) outSvg = decodeSvg(interaction.output_image.data);
+        else outImages.push(`data:${m};base64,${interaction.output_image.data}`);
+    }
+    return { images: outImages, svg: outSvg, text: textParts.join('\n').trim() || interaction?.output_text || null };
+}
+
 // ── OpenAI GPT Image generation ─────────────────────────────────────────────
 const OPENAI_IMAGE_MODELS = new Set([
     'gpt-image-2.6-sunburst',
@@ -1669,6 +1763,86 @@ app.post('/api/generate', isAuthenticated, async (req, res) => {
     } catch (error) {
         logGenerationError(req, 'Error generating content:', error);
         const message = error?.error?.message || error?.message || 'Failed to generate image. Please try again.';
+        res.status(error?.statusCode || 500).json({ error: message });
+    }
+});
+
+// Dedicated Nano Banana 3 endpoint (v1beta Interactions API)
+app.post('/api/nano-banana-3', isAuthenticated, async (req, res) => {
+    try {
+        const body = req.body || {};
+        const mode = body.mode || 'alpha';
+        if (!NB3_MODES.has(mode)) {
+            return res.status(400).json({ error: `Unsupported Nano Banana 3 mode: ${mode}` });
+        }
+
+        const trimmedPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+        const inputImages = Array.isArray(body.images) ? body.images.filter(Boolean).slice(0, 14) : [];
+
+        if ((mode === 'upscale' || mode === 'decompose') && inputImages.length === 0) {
+            return res.status(400).json({ error: `${mode === 'upscale' ? 'Direct Upscale' : 'Layer Decomposition'} requires a connected source image.` });
+        }
+        if (mode === 'mask') {
+            if (inputImages.length === 0) return res.status(400).json({ error: 'Hard Mask Edit requires a base image.' });
+            if (!body.maskImage) return res.status(400).json({ error: 'Hard Mask Edit requires a mask (paint on the image or connect a 2nd mask image).' });
+            if (!trimmedPrompt) return res.status(400).json({ error: 'Hard Mask Edit requires a prompt describing what to change inside the mask.' });
+        }
+        if ((mode === 'alpha' || mode === 'svg' || mode === 'decompose') && !trimmedPrompt) {
+            return res.status(400).json({ error: 'No prompt provided.' });
+        }
+
+        const selectedModel = 'gemini-nano-banana-3';
+        const settings = await requestSettings(req);
+        const cost = settings.apiMode ? 0 : (settings.modelCosts[selectedModel] ?? 3);
+
+        if (cost > 0 && (!req.user.credits || req.user.credits < cost)) {
+            return res.status(403).json({ error: `Insufficient credits. This model requires ${cost} credits.` });
+        }
+
+        const ai = getGenAI(settings);
+        if (!ai.interactions?.create) {
+            return res.status(500).json({ error: 'Nano Banana 3 requires @google/genai ≥ 2.x (Interactions API).' });
+        }
+
+        const { payload, imageSize, resolvedRatio, inputCount } = buildNanoBanana3Payload({ ...body, mode });
+        console.log(`Calling Nano Banana 3 (${mode}) with ${inputCount} image(s), size=${imageSize}, ratio=${resolvedRatio || 'input'}`);
+        const t0 = Date.now();
+        const interaction = await ai.interactions.create(payload, { timeout_ms: 300_000 });
+        console.log(`Nano Banana 3 (${mode}) responded in ${Date.now() - t0}ms`);
+
+        const { images, svg, text } = extractNanoBanana3Outputs(interaction);
+        if (images.length === 0 && !svg) {
+            return res.status(500).json({
+                error: text || 'Nano Banana 3 returned no image. Try rephrasing the prompt or adjusting settings.'
+            });
+        }
+
+        const result = {
+            image: images[0] || null,
+            images,
+            svg,
+            text,
+            mode,
+            model: selectedModel
+        };
+
+        if (!req.apiMode) {
+            const charged = await chargeUserCredits(req.user.id, cost);
+            if (charged.user) {
+                req.user.credits = charged.creditsRemaining;
+                result.creditsRemaining = charged.creditsRemaining;
+                result.usedCredits = charged.usedCredits;
+                await recordUsage({
+                    user: charged.user, type: 'image',
+                    model: selectedModel, credits: cost, settings
+                });
+            }
+        }
+
+        res.json(result);
+    } catch (error) {
+        logGenerationError(req, 'Nano Banana 3 error:', error);
+        const message = error?.error?.message || error?.message || 'Nano Banana 3 generation failed. Please try again.';
         res.status(error?.statusCode || 500).json({ error: message });
     }
 });

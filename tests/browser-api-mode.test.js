@@ -202,6 +202,15 @@ test('real Chromium browser: API entry, canvas, transient preferences, download,
             await sleep(50);
         }
         assert.equal(await cdp.evaluate('document.querySelectorAll(".result-node").length'), 1);
+        // Dedicated Nano Banana 3 node: switch to Layered SVG mode, generate, and verify SVG download button appears
+        await cdp.evaluate('document.getElementById("addNanoBanana3Node").click()');
+        await cdp.evaluate('const nb = document.querySelector(".nanobanana3-node"); const ms = nb.querySelector(".nb3-mode-select"); ms.value = "svg"; ms.dispatchEvent(new Event("change", { bubbles: true })); const ta = nb.querySelector(".nb3-prompt"); ta.value = "Minimalist geometric poster"; ta.dispatchEvent(new Event("input", { bubbles: true })); nb.querySelector(".generate-btn").click();');
+        for (let i = 0; i < 100; i++) {
+            if (await cdp.evaluate('document.querySelectorAll(".result-node").length >= 2')) break;
+            await sleep(50);
+        }
+        assert.equal(await cdp.evaluate('document.querySelectorAll(".result-node").length'), 2);
+        assert.equal(await cdp.evaluate('getComputedStyle([...document.querySelectorAll(".result-node")].at(-1).querySelector(".download-svg-btn")).display !== "none"'), true);
         assert.equal(await cdp.evaluate('JSON.stringify(Object.entries(localStorage))'), preferences);
         assert.equal(await cdp.evaluate('sessionStorage.getItem("diffusionCanvas_sessionBoardId")'), null);
         const downloads = path.join(temp, 'downloads');

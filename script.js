@@ -183,6 +183,7 @@ class App {
 
         document.getElementById('addImageNode').addEventListener('click', () => { if (canEdit()) this.addNode('image'); });
         document.getElementById('addPromptNode').addEventListener('click', () => { if (canEdit()) this.addNode('prompt'); });
+        document.getElementById('addNanoBanana3Node').addEventListener('click', () => { if (canEdit()) this.addNode('nanobanana3'); });
         document.getElementById('addActionNode').addEventListener('click', () => { if (canEdit()) this.addNode('action'); });
         document.getElementById('addDrawNode').addEventListener('click', () => { if (canEdit()) this.addNode('draw'); });
         document.getElementById('addThreeDNode').addEventListener('click', () => { if (canEdit()) this.addNode('threed'); });
@@ -337,6 +338,7 @@ class App {
                 switch(action) {
                     case 'addImage': newNode = this.nodeManager.createNode('image', canvasX, canvasY); break;
                     case 'addPrompt': newNode = this.nodeManager.createNode('prompt', canvasX, canvasY); break;
+                    case 'addNanoBanana3': newNode = this.nodeManager.createNode('nanobanana3', canvasX, canvasY); break;
                     case 'addAction': newNode = this.nodeManager.createNode('action', canvasX, canvasY); break;
                     case 'addDraw': newNode = this.nodeManager.createNode('draw', canvasX, canvasY); break;
                     case 'addThreeD': newNode = this.nodeManager.createNode('threed', canvasX, canvasY); break;
@@ -756,6 +758,12 @@ class App {
                     resolution: node.data.resolution,
                     outputFormat: node.data.outputFormat,
                     model: node.data.model,
+                    nb3Mode: node.type === 'nanobanana3' ? node.data.nb3Mode : null,
+                    nb3Background: node.type === 'nanobanana3' ? node.data.nb3Background : null,
+                    nb3Layers: node.type === 'nanobanana3' ? node.data.nb3Layers : null,
+                    nb3Thinking: node.type === 'nanobanana3' ? node.data.nb3Thinking : null,
+                    nb3WireComp: node.type === 'nanobanana3' ? node.data.nb3WireComp !== false : null,
+                    svgData: (node.type === 'result' && node.data.svgData && node.data.svgData.length < 2 * 1024 * 1024) ? node.data.svgData : null,
                     steps: node.data.steps,
                     guidance: node.data.guidance,
                     action: node.data.action,

@@ -19,6 +19,7 @@ import { CompNode } from '../nodes/CompNode.js';
 import { OutpaintNode } from '../nodes/OutpaintNode.js';
 import { ChatNode, CHAT_MODELS } from '../nodes/ChatNode.js';
 import { CompareNode } from '../nodes/CompareNode.js';
+import { NanoBanana3Node } from '../nodes/NanoBanana3Node.js';
 
 export class NodeManager {
     constructor(canvasManager, connectionManager, uiManager, apiManager) {
@@ -121,6 +122,9 @@ export class NodeManager {
             case 'compare':
                 node = new CompareNode().create(nodeId, x, y, callbacks);
                 break;
+            case 'nanobanana3':
+                node = new NanoBanana3Node().create(nodeId, x, y, callbacks);
+                break;
             case 'videoresult': {
                 const vidData = data?.videoUrl || data?.videoData || null;
                 node = new VideoResultNode().create(nodeId, x, y, vidData, data?.sourceNode, callbacks);
@@ -137,7 +141,9 @@ export class NodeManager {
                 if (node) {
                     if (data?.prompt) node.data.prompt = data.prompt;
                     if (data?.model)  node.data.model  = data.model;
+                    if (data?.svgData) node.data.svgData = data.svgData;
                     node.updateMeta?.();
+                    node.syncSvgUI?.();
                 }
                 break;
             }
@@ -223,9 +229,11 @@ export class NodeManager {
                     if (node.restoreViewer && node.data.modelData && node.data.modelType) {
                         node.restoreViewer().catch(console.error);
                     }
-                } else if (['video', 'format', 'imageto3d', 'comp', 'outpaint', 'chat', 'compare'].includes(type)) {
+                } else if (['video', 'format', 'imageto3d', 'comp', 'outpaint', 'chat', 'compare', 'nanobanana3'].includes(type)) {
                     node.syncSettingsUI?.();
                     this.updateGenerateButton(node);
+                } else if (type === 'result') {
+                    node.syncSvgUI?.();
                 } else if (type === 'videoresult') {
                     node.updateMeta?.();
                 }
@@ -533,6 +541,42 @@ export class NodeManager {
         // Enable button if there's content (with or without images)
         generateBtn.disabled = !hasContent;
 
+        // Nano Banana 3 dedicated node: mode-aware validation and labels
+        if (node.type === 'nanobanana3') {
+            const mode = node.data.nb3Mode || 'alpha';
+            const connectedPromptText = (node.data.connectedPrompts || []).some(p => (p.data.prompt || '').trim().length > 0);
+            const hasPrompt = (node.data.prompt || '').trim().length > 0 || connectedPromptText;
+            const firstImg = (node.data.connectedImages || [])[0];
+            const hasMask = !!firstImg?.data?.maskData || totalImages >= 2;
+            const resLabels = { standard: '1K', hd: '2K', '4k': '4K', '8k': '8K' };
+            if (mode === 'upscale') {
+                generateBtn.disabled = !hasImages;
+                generateBtn.textContent = hasImages
+                    ? `Upscale → ${resLabels[node.data.resolution] || '4K'}`
+                    : 'Upscale (connect an image)';
+            } else if (mode === 'decompose') {
+                generateBtn.disabled = !hasImages || !hasPrompt;
+                generateBtn.textContent = hasImages
+                    ? `Decompose (${node.data.nb3Layers || 4} layers)`
+                    : 'Decompose (connect an image)';
+            } else if (mode === 'mask') {
+                generateBtn.disabled = !hasImages || !hasMask || !hasPrompt;
+                generateBtn.textContent = !hasImages
+                    ? 'Hard Mask (connect an image)'
+                    : !hasMask ? 'Hard Mask (paint or connect mask)'
+                    : 'Hard Mask Edit';
+            } else if (mode === 'svg') {
+                generateBtn.disabled = !hasPrompt;
+                generateBtn.textContent = 'Generate SVG';
+            } else {
+                generateBtn.disabled = !hasPrompt;
+                const bg = node.data.nb3Background || 'transparent';
+                const tag = bg === 'transparent' ? 'RGBA' : 'Image';
+                generateBtn.textContent = hasImages ? `Generate ${tag} (${totalImages} img)` : `Generate ${tag}`;
+            }
+            return;
+        }
+
         // Chat: needs text; label shows the model
         if (node.type === 'chat') {
             generateBtn.disabled = !(node.data.prompt && node.data.prompt.trim());
@@ -618,17 +662,18 @@ export class NodeManager {
         }
     }
 
-    _placeResultNode(sourceNode, apiResult, offsetSteps = 0) {
+    _placeResultNode(sourceNode, apiResult, offsetSteps = 0, offsetY = null) {
         const existingResults = this.nodes.filter(n =>
             n.type === 'result' && n.data.sourcePromptNode === sourceNode
         );
         const resultX = sourceNode.position.x + sourceNode.element.offsetWidth + 50 + offsetSteps * (400 + 50);
-        const resultY = sourceNode.position.y + existingResults.length * 20;
+        const resultY = offsetY !== null ? sourceNode.position.y + offsetY : sourceNode.position.y + existingResults.length * 20;
         const resultNode = this.createNode('result', resultX, resultY, {
             imageUrl: apiResult.image,
             sourceNode,
             prompt: apiResult.prompt,
-            model: apiResult.model
+            model: apiResult.model,
+            svgData: apiResult.svg || null
         });
         this.connectionManager.createConnection(sourceNode.id, resultNode.id, 'output', 'input');
         if (apiResult.creditsRemaining !== undefined) {
@@ -695,6 +740,41 @@ export class NodeManager {
     }
 
     async handleGenerateImage(node) {
+        if (node.type === 'nanobanana3') {
+            const result = await this.apiManager.generateNanoBanana3(node);
+            if (!result.success) return;
+            const outImages = result.images || (result.image ? [result.image] : []);
+            if (outImages.length > 1) {
+                const layerNodes = outImages.map((imgUrl, idx) => this._placeResultNode(node, {
+                    ...result,
+                    image: imgUrl,
+                    svg: idx === 0 ? result.svg : null,
+                    prompt: `Layer ${idx + 1}/${outImages.length} — ${result.prompt || ''}`.trim()
+                }, 0, idx * 240));
+                if (node.data.nb3Mode === 'decompose' && node.data.nb3WireComp !== false) {
+                    const compX = node.position.x + node.element.offsetWidth + 500;
+                    const compY = node.position.y;
+                    const compNode = this.createNode('comp', compX, compY);
+                    if (compNode) {
+                        for (const ln of layerNodes) {
+                            this.connectionManager.createConnection(ln.id, compNode.id, 'output', 'input');
+                        }
+                        for (const layer of compNode.data.layers || []) {
+                            layer.scale = 1;
+                            layer.x = 0.5;
+                            layer.y = 0.5;
+                        }
+                        compNode.syncSettingsUI?.();
+                    }
+                }
+                this.uiManager.updateStatus(`Decomposed into ${outImages.length} layers!`, '#27ae60');
+            } else if (outImages.length === 1) {
+                this._placeResultNode(node, { ...result, image: outImages[0] });
+                this.uiManager.updateStatus(result.svg ? 'Layered SVG + PNG generated!' : 'Image generated!', '#27ae60');
+            }
+            return;
+        }
+
         if (node.type === 'chat') {
             await this.apiManager.chat(node);
             return;
@@ -976,7 +1056,14 @@ export class NodeManager {
         createDrawSurface({
             canvas: oc,
             toolbar: tb,
-            onChange: () => { node.data.maskData = oc.toDataURL('image/png'); }
+            onChange: () => {
+                node.data.maskData = oc.toDataURL('image/png');
+                for (const other of this.nodes) {
+                    if (other.type === 'nanobanana3' && (other.data.connectedImages || []).includes(node)) {
+                        other.updateModeLabel?.();
+                    }
+                }
+            }
         });
 
         const collapseBtn = tb.querySelector('.draw-collapse-btn');
@@ -1191,6 +1278,20 @@ export class NodeManager {
                     if (cEl) cEl.value = originalNode.data.complexity;
                 }
                 this.updateGenerateButton(newNode);
+                break;
+            case 'nanobanana3':
+                newNode = this.createNode('nanobanana3', newPosition.x, newPosition.y, {
+                    nb3Mode: originalNode.data.nb3Mode,
+                    nb3Background: originalNode.data.nb3Background,
+                    nb3Layers: originalNode.data.nb3Layers,
+                    nb3Thinking: originalNode.data.nb3Thinking,
+                    nb3WireComp: originalNode.data.nb3WireComp,
+                    prompt: originalNode.data.prompt,
+                    promptEdited: originalNode.data.promptEdited,
+                    aspectRatio: originalNode.data.aspectRatio,
+                    resolution: originalNode.data.resolution,
+                    outputFormat: originalNode.data.outputFormat
+                });
                 break;
             case 'action':
                 newNode = this.createNode('action', newPosition.x, newPosition.y);

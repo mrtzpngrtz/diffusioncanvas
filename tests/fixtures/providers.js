@@ -12,6 +12,33 @@ globalThis.fetch = async (input, options = {}) => {
     }
     appendFileSync(process.env.DC_PROVIDER_LOG, JSON.stringify({ url: request.url, key, body }) + '\n');
     if (url.hostname === 'generativelanguage.googleapis.com') {
+        if (url.pathname.endsWith('/interactions')) {
+            if (body?.generation_config?.image_config?.task === 'svg_layering') {
+                return Response.json({
+                    id: 'nb3-svg-test', status: 'completed',
+                    steps: [{ type: 'model_output', content: [
+                        { type: 'image', mime_type: 'image/svg+xml', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><text>TEST</text></svg>').toString('base64') },
+                        { type: 'image', mime_type: 'image/png', data: 'aW1hZ2U=' }
+                    ] }]
+                });
+            }
+            if (Array.isArray(body?.input) && body.input.some(p => p.type === 'text' && /decompose/i.test(p.text || ''))) {
+                return Response.json({
+                    id: 'nb3-decompose-test', status: 'completed',
+                    steps: [{ type: 'model_output', content: [
+                        { type: 'image', mime_type: 'image/png', data: 'aW1hZ2Ux' },
+                        { type: 'image', mime_type: 'image/png', data: 'aW1hZ2Uy' },
+                        { type: 'image', mime_type: 'image/png', data: 'aW1hZ2Uz' }
+                    ] }]
+                });
+            }
+            return Response.json({
+                id: 'nb3-test', status: 'completed',
+                steps: [{ type: 'model_output', content: [
+                    { type: 'image', mime_type: body?.response_format?.mime_type || 'image/png', data: 'aW1hZ2U=' }
+                ] }]
+            });
+        }
         if (url.pathname.includes(':generateImages') || url.pathname.includes(':predict')) {
             return Response.json({ predictions: [{ bytesBase64Encoded: 'aW1hZ2U=', mimeType: 'image/png' }] });
         }

@@ -156,6 +156,42 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
         });
         assert.equal(nb3Res.status, 200, await nb3Res.clone().text());
         assert.ok((await nb3Res.json()).image.startsWith('data:image/'));
+        // Dedicated Nano Banana 3 Interactions API endpoint across all 5 modes
+        const nb3Alpha = await call('/api/nano-banana-3', {
+            token, method: 'POST',
+            body: { mode: 'alpha', prompt: 'PRIVATE_TEST_PROMPT', background: 'transparent', aspectRatio: '1:1', resolution: 'hd', outputFormat: 'jpg', thinkingLevel: 'medium' }
+        });
+        assert.equal(nb3Alpha.status, 200, await nb3Alpha.clone().text());
+        assert.ok((await nb3Alpha.json()).image.startsWith('data:image/png;base64,'));
+
+        const nb3Decompose = await call('/api/nano-banana-3', {
+            token, method: 'POST',
+            body: { mode: 'decompose', prompt: 'Decompose into 3 layers', images: ['data:image/png;base64,aW1hZ2U='], resolution: 'hd', thinkingLevel: 'high' }
+        });
+        assert.equal(nb3Decompose.status, 200, await nb3Decompose.clone().text());
+        const nb3DecomposeData = await nb3Decompose.json();
+        assert.equal(nb3DecomposeData.images.length, 3);
+
+        const nb3Mask = await call('/api/nano-banana-3', {
+            token, method: 'POST',
+            body: { mode: 'mask', prompt: 'PRIVATE_TEST_PROMPT', images: ['data:image/png;base64,aW1hZ2U='], maskImage: 'data:image/png;base64,bWFzaw==', resolution: 'hd' }
+        });
+        assert.equal(nb3Mask.status, 200, await nb3Mask.clone().text());
+
+        const nb3Upscale = await call('/api/nano-banana-3', {
+            token, method: 'POST',
+            body: { mode: 'upscale', images: ['data:image/png;base64,aW1hZ2U='], resolution: '8k', outputFormat: 'png' }
+        });
+        assert.equal(nb3Upscale.status, 200, await nb3Upscale.clone().text());
+
+        const nb3Svg = await call('/api/nano-banana-3', {
+            token, method: 'POST',
+            body: { mode: 'svg', prompt: 'PRIVATE_TEST_PROMPT', aspectRatio: '3:4', resolution: 'hd' }
+        });
+        assert.equal(nb3Svg.status, 200, await nb3Svg.clone().text());
+        const nb3SvgData = await nb3Svg.json();
+        assert.ok(nb3SvgData.svg.includes('<svg'));
+        assert.ok(nb3SvgData.image.startsWith('data:image/png;base64,'));
         // Multi-image edit on GPT Image 2.6 Sunburst hits /images/edits
         const editRes = await call('/api/generate', {
             token, method: 'POST',
@@ -205,6 +241,16 @@ test('live Express API mode: own provider keys, no persistence, isolated jobs, a
         assert.equal(nb3Calls[0].body.generationConfig.imageConfig.aspectRatio, '16:9');
         assert.equal(nb3Calls[1].body.generationConfig.imageConfig.imageSize, '8K');
         assert.equal(nb3Calls[1].body.generationConfig.imageConfig.aspectRatio, '4:5');
+        const nb3Interactions = providerCalls.filter(c => c.url.includes('/v1beta/interactions'));
+        assert.equal(nb3Interactions.length, 5);
+        assert.equal(nb3Interactions[0].body.response_format.background, 'transparent');
+        assert.equal(nb3Interactions[0].body.response_format.mime_type, 'image/png');
+        assert.equal(nb3Interactions[1].body.generation_config.thinking_level, 'high');
+        assert.equal(nb3Interactions[2].body.input[0].annotations[0].reference_type, 'base_image');
+        assert.equal(nb3Interactions[2].body.input[1].annotations[0].reference_type, 'mask');
+        assert.equal(nb3Interactions[3].body.generation_config.image_config.task, 'upscale');
+        assert.equal(nb3Interactions[3].body.response_format.image_size, '8K');
+        assert.equal(nb3Interactions[4].body.generation_config.image_config.task, 'svg_layering');
         const openaiGen = providerCalls.filter(c => c.url.endsWith('/images/generations'));
         assert.equal(openaiGen.length, 6);
         const sunburstGen = openaiGen.find(c => c.body?.model === 'gpt-image-2.6-sunburst');
